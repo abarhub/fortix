@@ -2,7 +2,7 @@ use std::fs;
 use std::io::{self, BufRead, Write};
 
 const MAGIC: &[u8; 4] = b"PFS\0";
-const PART_PATH: &str = "part.fs";
+const DEFAULT_PATH: &str = "part.fs";
 
 struct FileEntry {
     name: String,
@@ -14,15 +14,15 @@ struct Partition {
 }
 
 impl Partition {
-    fn load() -> Partition {
-        match fs::read(PART_PATH) {
+    fn load(path: &str) -> Partition {
+        match fs::read(path) {
             Ok(data) => Self::deserialize(&data),
             Err(_) => Partition { files: Vec::new() },
         }
     }
 
-    fn save(&self) {
-        fs::write(PART_PATH, self.serialize()).expect("failed to write part.fs");
+    fn save(&self, path: &str) {
+        fs::write(path, self.serialize()).expect("failed to write partition file");
     }
 
     fn serialize(&self) -> Vec<u8> {
@@ -91,7 +91,8 @@ impl Partition {
 }
 
 fn main() {
-    let mut part = Partition::load();
+    let path = std::env::args().nth(1).unwrap_or_else(|| DEFAULT_PATH.to_string());
+    let mut part = Partition::load(&path);
     let stdin = io::stdin();
 
     print!("> ");
@@ -118,7 +119,7 @@ fn main() {
                 if !filename.is_empty() {
                     let text = rest[..pos].trim_end();
                     part.write_file(filename, text.as_bytes());
-                    part.save();
+                    part.save(&path);
                 } else {
                     println!("{}", rest);
                 }
