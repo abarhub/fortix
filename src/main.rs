@@ -400,6 +400,20 @@ impl Filesystem {
         self.write_inode(ino_idx, &inode);
     }
 
+    fn rm(&mut self, path: &str) -> bool {
+        match self.find(path) {
+            Some(ino) => {
+                self.free_file_blocks(ino);
+                self.free_inode(ino);
+                true
+            }
+            None => {
+                eprintln!("rm: {}: file not found", path);
+                false
+            }
+        }
+    }
+
     fn cat(&self, path: &str) {
         match self.find(path) {
             Some(ino) => {
@@ -579,6 +593,11 @@ fn main() {
                 new_dir.push('/');
             }
             cwd = new_dir;
+        } else if let Some(rest) = cmd.strip_prefix("rm ") {
+            let path = normalize(&cwd, rest.trim());
+            if fs.rm(&path) {
+                fs.save(&disk_path, &password);
+            }
         } else if let Some(rest) = cmd.strip_prefix("cat ") {
             let path = normalize(&cwd, rest.trim());
             fs.cat(&path);
