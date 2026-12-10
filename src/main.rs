@@ -2,7 +2,11 @@ use std::fs;
 use std::io::{self, BufRead, Write};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-const MAGIC: &[u8; 4] = b"PFS1";
+use chacha20poly1305::aead::{Aead, KeyInit};
+use chacha20poly1305::{ChaCha20Poly1305, Key, Nonce};
+use sha2::{Digest, Sha256};
+
+const MAGIC: &[u8; 4] = b"PFS2";
 const DEFAULT_PATH: &str = "part.fs";
 
 fn now() -> u64 {
@@ -44,6 +48,19 @@ fn normalize(cwd: &str, path: &str) -> String {
     format!("/{}", parts.join("/"))
 }
 
+fn derive_key(salt: &[u8; 16], password: &str) -> [u8; 32] {
+    let mut hasher = Sha256::new();
+    hasher.update(salt);
+    hasher.update(password.as_bytes());
+    hasher.finalize().into()
+}
+
+fn rand_bytes<const N: usize>() -> [u8; N] {
+    let mut buf = [0u8; N];
+    getrandom::getrandom(&mut buf).expect("failed to generate random bytes");
+    buf
+}
+
 struct FileEntry {
     name: String,
     created: u64,
@@ -53,23 +70,54 @@ struct FileEntry {
 
 struct Partition {
     files: Vec<FileEntry>,
+    salt: [u8; 16],
 }
 
 impl Partition {
-    fn load(path: &str) -> Partition {
-        match fs::read(path) {
-            Ok(data) => Self::deserialize(&data),
-            Err(_) => Partition { files: Vec::new() },
+    fn load(path: &str, password: &str) -> Result<Partition, String> {
+        let data = match fs::read(path) {
+            Ok(d) => d,
+            Err(_) => {
+                return Ok(Partition { files: Vec::new(), salt: rand_bytes() });
+            }
+        };
+        if data.len() < 48 || &data[0..4] != MAGIC {
+            return Err("invalid partition file".to_string());
         }
+        let salt: [u8; 16] = data[4..20].try_into().unwrap();
+        let nonce = Nonce::from_slice(&data[20..32]);
+        let ciphertext = &data[32..];
+
+        let key = derive_key(&salt, password);
+        let cipher = ChaCha20Poly1305::new(Key::from_slice(&key));
+
+        let plaintext = cipher.decrypt(nonce, ciphertext)
+            .map_err(|_| "wrong password or corrupted file".to_string())?;
+
+        Ok(Partition { files: Self::deserialize_data(&plaintext), salt })
     }
 
-    fn save(&self, path: &str) {
-        fs::write(path, self.serialize()).expect("failed to write partition file");
-    }
+    fn save(&self, path: &str, password: &str) {
+        let plaintext = self.serialize_data();
+        let key = derive_key(&self.salt, password);
+        let cipher = ChaCha20Poly1305::new(Key::from_slice(&key));
 
-    fn serialize(&self) -> Vec<u8> {
-        let mut buf = Vec::new();
+        let nonce_bytes: [u8; 12] = rand_bytes();
+        let nonce = Nonce::from_slice(&nonce_bytes);
+
+        let ciphertext = cipher.encrypt(nonce, plaintext.as_ref()).expect("encryption failed");
+
+        let mut buf = Vec::with_capacity(4 + 16 + 12 + ciphertext.len());
         buf.extend_from_slice(MAGIC);
+        buf.extend_from_slice(&self.salt);
+        buf.extend_from_slice(&nonce_bytes);
+        buf.extend_from_slice(&ciphertext);
+
+        fs::write(path, buf).expect("failed to write partition file");
+    }
+
+    fn serialize_data(&self) -> Vec<u8> {
+        let mut buf = Vec::new();
         buf.extend_from_slice(&(self.files.len() as u32).to_le_bytes());
         for f in &self.files {
             let name = f.name.as_bytes();
@@ -83,13 +131,13 @@ impl Partition {
         buf
     }
 
-    fn deserialize(data: &[u8]) -> Partition {
-        if data.len() < 8 || &data[0..4] != MAGIC {
-            return Partition { files: Vec::new() };
+    fn deserialize_data(data: &[u8]) -> Vec<FileEntry> {
+        if data.len() < 4 {
+            return Vec::new();
         }
-        let count = u32::from_le_bytes(data[4..8].try_into().unwrap()) as usize;
+        let count = u32::from_le_bytes(data[0..4].try_into().unwrap()) as usize;
         let mut files = Vec::with_capacity(count);
-        let mut pos = 8;
+        let mut pos = 4;
         for _ in 0..count {
             let nlen = u16::from_le_bytes(data[pos..pos + 2].try_into().unwrap()) as usize;
             pos += 2;
@@ -105,7 +153,7 @@ impl Partition {
             pos += clen;
             files.push(FileEntry { name, created, modified, content });
         }
-        Partition { files }
+        files
     }
 
     fn list(&self, cwd: &str) {
@@ -168,7 +216,21 @@ impl Partition {
 
 fn main() {
     let disk = std::env::args().nth(1).unwrap_or_else(|| DEFAULT_PATH.to_string());
-    let mut part = Partition::load(&disk);
+
+    eprint!("Password: ");
+    io::stderr().flush().unwrap();
+    let mut password = String::new();
+    io::stdin().read_line(&mut password).unwrap();
+    let password = password.trim_end().to_string();
+
+    let mut part = match Partition::load(&disk, &password) {
+        Ok(p) => p,
+        Err(e) => {
+            eprintln!("Error: {}", e);
+            return;
+        }
+    };
+
     let mut cwd = String::from("/");
     let stdin = io::stdin();
 
@@ -207,7 +269,7 @@ fn main() {
                     let text = rest[..pos].trim_end();
                     let path = normalize(&cwd, filename);
                     part.write_file(&path, text.as_bytes());
-                    part.save(&disk);
+                    part.save(&disk, &password);
                 } else {
                     println!("{}", rest);
                 }
