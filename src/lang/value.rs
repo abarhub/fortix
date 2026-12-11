@@ -146,7 +146,7 @@ impl Value {
         }
     }
 
-    fn type_name(&self) -> &'static str {
+    pub fn type_name(&self) -> &'static str {
         match self {
             Value::Int(_) => "entier",
             Value::Float(_) => "décimal",

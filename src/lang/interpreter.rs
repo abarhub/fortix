@@ -382,8 +382,16 @@ impl Interpreter {
             args.push(self.resolve_arg(a, fs, cwd, disk_path, password));
         }
 
+        let arg_values = self.resolve_args_as_values(&cmd.args, fs, cwd, disk_path, password);
+
+        if let Some(result) = Self::call_builtin(&cmd.name, arg_values.clone()) {
+            return match result {
+                Ok(val) => format!("{}\n", val),
+                Err(e) => { eprintln!("erreur: {}", e); String::new() }
+            };
+        }
+
         if self.functions.contains_key(&cmd.name) {
-            let arg_values: Vec<Value> = self.resolve_args_as_values(&cmd.args, fs, cwd, disk_path, password);
             let (output, ret) = self.call_fn(&cmd.name, arg_values, fs, cwd, disk_path, password);
             return if !output.is_empty() {
                 output
@@ -616,6 +624,9 @@ impl Interpreter {
                 for a in args {
                     arg_values.push(self.eval_expr(a, fs, cwd, disk_path, password)?);
                 }
+                if let Some(result) = Self::call_builtin(name, arg_values.clone()) {
+                    return result;
+                }
                 let (output, ret) = self.call_fn(name, arg_values, fs, cwd, disk_path, password);
                 match ret {
                     Some(val) => Ok(val),
@@ -625,6 +636,94 @@ impl Interpreter {
                     None => Ok(Value::Str(String::new())),
                 }
             }
+        }
+    }
+
+    // --- built-in string functions ---
+
+    fn call_builtin(name: &str, args: Vec<Value>) -> Option<Result<Value, String>> {
+        match name {
+            "len" => {
+                let val = args.into_iter().next().unwrap_or(Value::Str(String::new()));
+                Some(match val {
+                    Value::Str(s) => Ok(Value::Int(s.len() as i64)),
+                    Value::Stream(v) => Ok(Value::Int(v.len() as i64)),
+                    other => Err(format!("len: type non supporté '{}'", other.type_name())),
+                })
+            }
+            "trim" => {
+                let s = args.into_iter().next().unwrap_or(Value::Str(String::new())).to_string();
+                Some(Ok(Value::Str(s.trim().to_string())))
+            }
+            "upper" => {
+                let s = args.into_iter().next().unwrap_or(Value::Str(String::new())).to_string();
+                Some(Ok(Value::Str(s.to_uppercase())))
+            }
+            "lower" => {
+                let s = args.into_iter().next().unwrap_or(Value::Str(String::new())).to_string();
+                Some(Ok(Value::Str(s.to_lowercase())))
+            }
+            "contains" => {
+                let mut it = args.into_iter();
+                let haystack = it.next().unwrap_or(Value::Str(String::new())).to_string();
+                let needle = it.next().unwrap_or(Value::Str(String::new())).to_string();
+                Some(Ok(Value::Bool(haystack.contains(&needle))))
+            }
+            "starts_with" => {
+                let mut it = args.into_iter();
+                let s = it.next().unwrap_or(Value::Str(String::new())).to_string();
+                let prefix = it.next().unwrap_or(Value::Str(String::new())).to_string();
+                Some(Ok(Value::Bool(s.starts_with(&prefix))))
+            }
+            "ends_with" => {
+                let mut it = args.into_iter();
+                let s = it.next().unwrap_or(Value::Str(String::new())).to_string();
+                let suffix = it.next().unwrap_or(Value::Str(String::new())).to_string();
+                Some(Ok(Value::Bool(s.ends_with(&suffix))))
+            }
+            "replace" => {
+                let mut it = args.into_iter();
+                let s = it.next().unwrap_or(Value::Str(String::new())).to_string();
+                let old = it.next().unwrap_or(Value::Str(String::new())).to_string();
+                let new = it.next().unwrap_or(Value::Str(String::new())).to_string();
+                Some(Ok(Value::Str(s.replace(&old, &new))))
+            }
+            "substr" => {
+                let mut it = args.into_iter();
+                let s = it.next().unwrap_or(Value::Str(String::new())).to_string();
+                let start = it.next().unwrap_or(Value::Int(0));
+                let start = match start {
+                    Value::Int(n) => n.max(0) as usize,
+                    _ => 0,
+                };
+                let len_arg = it.next();
+                let result = if let Some(Value::Int(n)) = len_arg {
+                    s.chars().skip(start).take(n.max(0) as usize).collect()
+                } else {
+                    s.chars().skip(start).collect()
+                };
+                Some(Ok(Value::Str(result)))
+            }
+            "split" => {
+                let mut it = args.into_iter();
+                let s = it.next().unwrap_or(Value::Str(String::new())).to_string();
+                let delim = it.next().unwrap_or(Value::Str(" ".to_string())).to_string();
+                let parts: Vec<Value> = s.split(&delim).map(|p| Value::Str(p.to_string())).collect();
+                Some(Ok(Value::Stream(parts)))
+            }
+            "join" => {
+                let mut it = args.into_iter();
+                let stream = it.next().unwrap_or(Value::Str(String::new()));
+                let delim = it.next().unwrap_or(Value::Str(" ".to_string())).to_string();
+                Some(match stream {
+                    Value::Stream(v) => {
+                        let joined: String = v.iter().map(|val| val.to_string()).collect::<Vec<_>>().join(&delim);
+                        Ok(Value::Str(joined))
+                    }
+                    other => Ok(Value::Str(other.to_string())),
+                })
+            }
+            _ => None,
         }
     }
 
@@ -936,5 +1035,106 @@ mod tests {
             "fn first_even() { for i in (1..10) { if ($i % 2 == 0) { return $i } } } ; r = (first_even)",
         );
         assert_eq!(interp.variables.get("r"), Some(&Value::Int(2)));
+    }
+
+    // --- string built-in functions ---
+
+    #[test]
+    fn test_len_string() {
+        let (interp, _, _) = run_capture(r#"n = (len "hello")"#);
+        assert_eq!(interp.variables.get("n"), Some(&Value::Int(5)));
+    }
+
+    #[test]
+    fn test_len_stream() {
+        let (interp, _, _) = run_capture("n = (len (1..10))");
+        assert_eq!(interp.variables.get("n"), Some(&Value::Int(10)));
+    }
+
+    #[test]
+    fn test_trim() {
+        let (interp, _, _) = run_capture(r#"s = (trim "  hello  ")"#);
+        assert_eq!(interp.variables.get("s"), Some(&Value::Str("hello".into())));
+    }
+
+    #[test]
+    fn test_upper() {
+        let (interp, _, _) = run_capture(r#"s = (upper "hello")"#);
+        assert_eq!(interp.variables.get("s"), Some(&Value::Str("HELLO".into())));
+    }
+
+    #[test]
+    fn test_lower() {
+        let (interp, _, _) = run_capture(r#"s = (lower "HELLO")"#);
+        assert_eq!(interp.variables.get("s"), Some(&Value::Str("hello".into())));
+    }
+
+    #[test]
+    fn test_contains() {
+        let (interp, _, _) = run_capture(r#"r = (contains "hello world" "world")"#);
+        assert_eq!(interp.variables.get("r"), Some(&Value::Bool(true)));
+    }
+
+    #[test]
+    fn test_starts_with() {
+        let (interp, _, _) = run_capture(r#"r = (starts_with "hello" "hel")"#);
+        assert_eq!(interp.variables.get("r"), Some(&Value::Bool(true)));
+    }
+
+    #[test]
+    fn test_ends_with() {
+        let (interp, _, _) = run_capture(r#"r = (ends_with "hello" "llo")"#);
+        assert_eq!(interp.variables.get("r"), Some(&Value::Bool(true)));
+    }
+
+    #[test]
+    fn test_replace() {
+        let (interp, _, _) = run_capture(r#"s = (replace "hello world" "world" "rust")"#);
+        assert_eq!(interp.variables.get("s"), Some(&Value::Str("hello rust".into())));
+    }
+
+    #[test]
+    fn test_substr() {
+        let (interp, _, _) = run_capture(r#"s = (substr "hello" 1 3)"#);
+        assert_eq!(interp.variables.get("s"), Some(&Value::Str("ell".into())));
+    }
+
+    #[test]
+    fn test_substr_no_len() {
+        let (interp, _, _) = run_capture(r#"s = (substr "hello" 2)"#);
+        assert_eq!(interp.variables.get("s"), Some(&Value::Str("llo".into())));
+    }
+
+    #[test]
+    fn test_split() {
+        let (interp, _, _) = run_capture(r#"r = (split "a,b,c" ",")"#);
+        match interp.variables.get("r") {
+            Some(Value::Stream(v)) => {
+                assert_eq!(v.len(), 3);
+                assert_eq!(v[0], Value::Str("a".into()));
+                assert_eq!(v[2], Value::Str("c".into()));
+            }
+            other => panic!("expected stream, got {:?}", other),
+        }
+    }
+
+    #[test]
+    fn test_join() {
+        let (interp, _, _) = run_capture(r#"r = (join (split "a,b,c" ",") "-")"#);
+        assert_eq!(interp.variables.get("r"), Some(&Value::Str("a-b-c".into())));
+    }
+
+    #[test]
+    fn test_split_join_pipeline() {
+        let (interp, _, _) = run_capture(
+            r#"words = (split "hello world foo" " ") ; n = (len $words)"#,
+        );
+        assert_eq!(interp.variables.get("n"), Some(&Value::Int(3)));
+    }
+
+    #[test]
+    fn test_string_ops_in_command() {
+        let (_, out) = run_with_output(r#"upper "hello""#);
+        assert_eq!(out.trim(), "HELLO");
     }
 }
