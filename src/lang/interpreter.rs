@@ -42,9 +42,18 @@ impl PipeData {
     }
 }
 
+#[derive(Debug, Clone)]
+struct FnDef {
+    params: Vec<String>,
+    body: Block,
+}
+
 pub struct Interpreter {
     pub variables: HashMap<String, Value>,
+    functions: HashMap<String, FnDef>,
     pub should_exit: bool,
+    returning: bool,
+    return_value: Option<Value>,
     capturing: bool,
     captured_output: String,
 }
@@ -53,7 +62,10 @@ impl Interpreter {
     pub fn new() -> Self {
         Interpreter {
             variables: HashMap::new(),
+            functions: HashMap::new(),
             should_exit: false,
+            returning: false,
+            return_value: None,
             capturing: false,
             captured_output: String::new(),
         }
@@ -85,7 +97,7 @@ impl Interpreter {
     ) {
         for stmt in block {
             self.exec_stmt(stmt, fs, cwd, disk_path, password);
-            if self.should_exit {
+            if self.should_exit || self.returning {
                 break;
             }
         }
@@ -119,7 +131,7 @@ impl Interpreter {
     ) -> String {
         match stmt {
             Stmt::Assign { name, value } => {
-                match self.eval_expr(value) {
+                match self.eval_expr(value, fs, cwd, disk_path, password) {
                     Ok(val) => {
                         self.variables.insert(name.clone(), val);
                     }
@@ -135,7 +147,7 @@ impl Interpreter {
                 then_block,
                 else_block,
             } => {
-                match self.eval_expr(cond) {
+                match self.eval_expr(cond, fs, cwd, disk_path, password) {
                     Ok(val) => {
                         if val.is_truthy() {
                             self.exec_block(then_block, fs, cwd, disk_path, password);
@@ -153,14 +165,14 @@ impl Interpreter {
                 to,
                 body,
             } => {
-                let from_val = match self.eval_expr(from).and_then(|v| v.as_int()) {
+                let from_val = match self.eval_expr(from, fs, cwd, disk_path, password).and_then(|v| v.as_int()) {
                     Ok(v) => v,
                     Err(e) => {
                         eprintln!("erreur: {}", e);
                         return String::new();
                     }
                 };
-                let to_val = match self.eval_expr(to).and_then(|v| v.as_int()) {
+                let to_val = match self.eval_expr(to, fs, cwd, disk_path, password).and_then(|v| v.as_int()) {
                     Ok(v) => v,
                     Err(e) => {
                         eprintln!("erreur: {}", e);
@@ -170,7 +182,7 @@ impl Interpreter {
                 for i in from_val..=to_val {
                     self.variables.insert(var.clone(), Value::Int(i));
                     self.exec_block(body, fs, cwd, disk_path, password);
-                    if self.should_exit {
+                    if self.should_exit || self.returning {
                         break;
                     }
                 }
@@ -178,7 +190,7 @@ impl Interpreter {
             }
             Stmt::While { cond, body } => {
                 loop {
-                    match self.eval_expr(cond) {
+                    match self.eval_expr(cond, fs, cwd, disk_path, password) {
                         Ok(val) => {
                             if !val.is_truthy() {
                                 break;
@@ -190,10 +202,30 @@ impl Interpreter {
                         }
                     }
                     self.exec_block(body, fs, cwd, disk_path, password);
-                    if self.should_exit {
+                    if self.should_exit || self.returning {
                         break;
                     }
                 }
+                String::new()
+            }
+            Stmt::FnDef { name, params, body } => {
+                self.functions.insert(
+                    name.clone(),
+                    FnDef {
+                        params: params.clone(),
+                        body: body.clone(),
+                    },
+                );
+                String::new()
+            }
+            Stmt::Return(expr) => {
+                if let Some(e) = expr {
+                    match self.eval_expr(e, fs, cwd, disk_path, password) {
+                        Ok(val) => self.return_value = Some(val),
+                        Err(e) => eprintln!("erreur: {}", e),
+                    }
+                }
+                self.returning = true;
                 String::new()
             }
         }
@@ -269,7 +301,7 @@ impl Interpreter {
                     self.exec_command(cmd, fs, cwd, disk_path, password, text_input.as_deref());
                 PipeData::Text(output)
             }
-            PipeStep::Expr(expr) => match self.eval_expr(expr) {
+            PipeStep::Expr(expr) => match self.eval_expr(expr, fs, cwd, disk_path, password) {
                 Ok(Value::Stream(v)) => PipeData::Stream(v),
                 Ok(v) => PipeData::Text(format!("{}\n", v)),
                 Err(e) => {
@@ -299,7 +331,7 @@ impl Interpreter {
                 let mut filtered = Vec::new();
                 for val in stream {
                     self.variables.insert("it".to_string(), val.clone());
-                    match self.eval_expr(expr) {
+                    match self.eval_expr(expr, fs, cwd, disk_path, password) {
                         Ok(v) if v.is_truthy() => filtered.push(val),
                         Err(e) => eprintln!("erreur: {}", e),
                         _ => {}
@@ -312,7 +344,7 @@ impl Interpreter {
                 let mut mapped = Vec::new();
                 for val in stream {
                     self.variables.insert("it".to_string(), val);
-                    match self.eval_expr(expr) {
+                    match self.eval_expr(expr, fs, cwd, disk_path, password) {
                         Ok(v) => mapped.push(v),
                         Err(e) => eprintln!("erreur: {}", e),
                     }
@@ -345,7 +377,22 @@ impl Interpreter {
         password: &str,
         input: Option<&str>,
     ) -> String {
-        let args: Vec<String> = cmd.args.iter().map(|a| self.resolve_arg(a)).collect();
+        let mut args: Vec<String> = Vec::new();
+        for a in &cmd.args {
+            args.push(self.resolve_arg(a, fs, cwd, disk_path, password));
+        }
+
+        if self.functions.contains_key(&cmd.name) {
+            let arg_values: Vec<Value> = self.resolve_args_as_values(&cmd.args, fs, cwd, disk_path, password);
+            let (output, ret) = self.call_fn(&cmd.name, arg_values, fs, cwd, disk_path, password);
+            return if !output.is_empty() {
+                output
+            } else if let Some(val) = ret {
+                format!("{}\n", val)
+            } else {
+                String::new()
+            };
+        }
 
         match cmd.name.as_str() {
             "echo" => {
@@ -393,13 +440,20 @@ impl Interpreter {
 
     // --- argument resolution ---
 
-    fn resolve_arg(&self, arg: &Arg) -> String {
+    fn resolve_arg(
+        &mut self,
+        arg: &Arg,
+        fs: &mut Filesystem,
+        cwd: &mut String,
+        disk_path: &str,
+        password: &str,
+    ) -> String {
         match arg {
             Arg::Word(w) => w.clone(),
             Arg::Str(s) => s.clone(),
             Arg::InterpStr(s) => self.interpolate(s),
             Arg::Var(name) => self.get_var(name).to_string(),
-            Arg::Expr(expr) => match self.eval_expr(expr) {
+            Arg::Expr(expr) => match self.eval_expr(expr, fs, cwd, disk_path, password) {
                 Ok(val) => val.to_string(),
                 Err(e) => {
                     eprintln!("erreur: {}", e);
@@ -409,9 +463,89 @@ impl Interpreter {
         }
     }
 
+    fn resolve_args_as_values(
+        &mut self,
+        args: &[Arg],
+        fs: &mut Filesystem,
+        cwd: &mut String,
+        disk_path: &str,
+        password: &str,
+    ) -> Vec<Value> {
+        let mut values = Vec::new();
+        for a in args {
+            let val = match a {
+                Arg::Var(name) => self.get_var(name),
+                Arg::Expr(expr) => self.eval_expr(expr, fs, cwd, disk_path, password).unwrap_or(Value::Str(String::new())),
+                other => {
+                    let s = self.resolve_arg(other, fs, cwd, disk_path, password);
+                    if let Ok(n) = s.parse::<i64>() {
+                        Value::Int(n)
+                    } else if let Ok(f) = s.parse::<f64>() {
+                        Value::Float(f)
+                    } else if s == "true" {
+                        Value::Bool(true)
+                    } else if s == "false" {
+                        Value::Bool(false)
+                    } else {
+                        Value::Str(s)
+                    }
+                }
+            };
+            values.push(val);
+        }
+        values
+    }
+
+    fn call_fn(
+        &mut self,
+        name: &str,
+        args: Vec<Value>,
+        fs: &mut Filesystem,
+        cwd: &mut String,
+        disk_path: &str,
+        password: &str,
+    ) -> (String, Option<Value>) {
+        let func = match self.functions.get(name) {
+            Some(f) => f.clone(),
+            None => return (format!("{}: fonction introuvable\n", name), None),
+        };
+
+        let saved: Vec<(String, Option<Value>)> = func
+            .params
+            .iter()
+            .map(|p| (p.clone(), self.variables.get(p).cloned()))
+            .collect();
+
+        for (i, param) in func.params.iter().enumerate() {
+            let val = args.get(i).cloned().unwrap_or(Value::Str(String::new()));
+            self.variables.insert(param.clone(), val);
+        }
+
+        let output = self.exec_block_capture(&func.body, fs, cwd, disk_path, password);
+
+        let ret = self.return_value.take();
+        self.returning = false;
+
+        for (name, val) in saved {
+            match val {
+                Some(v) => { self.variables.insert(name, v); }
+                None => { self.variables.remove(&name); }
+            }
+        }
+
+        (output, ret)
+    }
+
     // --- expression evaluation ---
 
-    fn eval_expr(&self, expr: &Expr) -> Result<Value, String> {
+    fn eval_expr(
+        &mut self,
+        expr: &Expr,
+        fs: &mut Filesystem,
+        cwd: &mut String,
+        disk_path: &str,
+        password: &str,
+    ) -> Result<Value, String> {
         match expr {
             Expr::Int(n) => Ok(Value::Int(*n)),
             Expr::Float(f) => Ok(Value::Float(*f)),
@@ -420,14 +554,13 @@ impl Interpreter {
             Expr::Bool(b) => Ok(Value::Bool(*b)),
             Expr::Var(name) => Ok(self.get_var(name)),
             Expr::BinOp { left, op, right } => {
-                let lv = self.eval_expr(left)?;
-                // short-circuit for and/or
+                let lv = self.eval_expr(left, fs, cwd, disk_path, password)?;
                 match op {
                     BinOp::And => {
                         return if !lv.is_truthy() {
                             Ok(Value::Bool(false))
                         } else {
-                            let rv = self.eval_expr(right)?;
+                            let rv = self.eval_expr(right, fs, cwd, disk_path, password)?;
                             Ok(Value::Bool(rv.is_truthy()))
                         };
                     }
@@ -435,13 +568,13 @@ impl Interpreter {
                         return if lv.is_truthy() {
                             Ok(Value::Bool(true))
                         } else {
-                            let rv = self.eval_expr(right)?;
+                            let rv = self.eval_expr(right, fs, cwd, disk_path, password)?;
                             Ok(Value::Bool(rv.is_truthy()))
                         };
                     }
                     _ => {}
                 }
-                let rv = self.eval_expr(right)?;
+                let rv = self.eval_expr(right, fs, cwd, disk_path, password)?;
                 match op {
                     BinOp::Add => lv.add(&rv),
                     BinOp::Sub => lv.sub(&rv),
@@ -466,17 +599,31 @@ impl Interpreter {
                 }
             }
             Expr::UnaryOp { op, operand } => {
-                let val = self.eval_expr(operand)?;
+                let val = self.eval_expr(operand, fs, cwd, disk_path, password)?;
                 match op {
                     UnaryOp::Neg => val.neg(),
                     UnaryOp::Not => Ok(Value::Bool(!val.is_truthy())),
                 }
             }
             Expr::Range { from, to } => {
-                let from_val = self.eval_expr(from)?.as_int()?;
-                let to_val = self.eval_expr(to)?.as_int()?;
+                let from_val = self.eval_expr(from, fs, cwd, disk_path, password)?.as_int()?;
+                let to_val = self.eval_expr(to, fs, cwd, disk_path, password)?.as_int()?;
                 let values: Vec<Value> = (from_val..=to_val).map(Value::Int).collect();
                 Ok(Value::Stream(values))
+            }
+            Expr::Call { name, args } => {
+                let mut arg_values = Vec::new();
+                for a in args {
+                    arg_values.push(self.eval_expr(a, fs, cwd, disk_path, password)?);
+                }
+                let (output, ret) = self.call_fn(name, arg_values, fs, cwd, disk_path, password);
+                match ret {
+                    Some(val) => Ok(val),
+                    None if !output.is_empty() => {
+                        Ok(Value::Str(output.trim_end_matches('\n').to_string()))
+                    }
+                    None => Ok(Value::Str(String::new())),
+                }
             }
         }
     }
@@ -530,6 +677,16 @@ mod tests {
         let stmts = Parser::new(tokens).parse_program().unwrap();
         interp.exec(&stmts, &mut fs, &mut cwd, "", "");
         (interp, fs, cwd)
+    }
+
+    fn run_with_output(input: &str) -> (Interpreter, String) {
+        let mut interp = Interpreter::new();
+        let mut fs = Filesystem::create();
+        let mut cwd = String::from("/");
+        let tokens = Lexer::new(input).tokenize().unwrap();
+        let stmts = Parser::new(tokens).parse_program().unwrap();
+        let output = interp.exec_block_capture(&stmts, &mut fs, &mut cwd, "", "");
+        (interp, output)
     }
 
     #[test]
@@ -731,5 +888,53 @@ mod tests {
     fn test_stream_assign_and_reuse() {
         let (interp, _, _) = run_capture("r = (1..3) ; sum = 0 ; ($r) | each { sum = ($sum + $it) }");
         assert_eq!(interp.variables.get("sum"), Some(&Value::Int(6)));
+    }
+
+    #[test]
+    fn test_fn_basic_call() {
+        let (_, out) = run_with_output("fn greet(name) { echo hello $name } ; greet Alice");
+        assert_eq!(out.trim(), "hello Alice");
+    }
+
+    #[test]
+    fn test_fn_return_value() {
+        let (interp, _, _) = run_capture("fn double(x) { return ($x * 2) } ; r = (double 5)");
+        assert_eq!(interp.variables.get("r"), Some(&Value::Int(10)));
+    }
+
+    #[test]
+    fn test_fn_recursion() {
+        let (interp, _, _) = run_capture(
+            "fn fact(n) { if ($n <= 1) { return 1 } ; return ($n * (fact ($n - 1))) } ; r = (fact 5)",
+        );
+        assert_eq!(interp.variables.get("r"), Some(&Value::Int(120)));
+    }
+
+    #[test]
+    fn test_fn_param_scope() {
+        let (interp, _, _) = run_capture("a = 1 ; fn f(a) { a = 99 } ; f 0");
+        assert_eq!(interp.variables.get("a"), Some(&Value::Int(1)));
+    }
+
+    #[test]
+    fn test_fn_no_return() {
+        let (_, out) = run_with_output("fn say_hi() { echo bonjour } ; say_hi");
+        assert_eq!(out.trim(), "bonjour");
+    }
+
+    #[test]
+    fn test_fn_multiple_params() {
+        let (interp, _, _) = run_capture(
+            "fn add(a b) { return ($a + $b) } ; r = (add 3 7)",
+        );
+        assert_eq!(interp.variables.get("r"), Some(&Value::Int(10)));
+    }
+
+    #[test]
+    fn test_fn_return_in_loop() {
+        let (interp, _, _) = run_capture(
+            "fn first_even() { for i in (1..10) { if ($i % 2 == 0) { return $i } } } ; r = (first_even)",
+        );
+        assert_eq!(interp.variables.get("r"), Some(&Value::Int(2)));
     }
 }

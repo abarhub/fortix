@@ -26,6 +26,8 @@ pub enum Token {
     Where,
     Map,
     Count,
+    Fn,
+    Return,
 
     // Operators
     Plus,

@@ -59,6 +59,8 @@ impl Parser {
             Token::If => self.parse_if(),
             Token::For => self.parse_for(),
             Token::While => self.parse_while(),
+            Token::Fn => self.parse_fn_def(),
+            Token::Return => self.parse_return(),
             _ => {
                 if self.is_assign() {
                     self.parse_assign()
@@ -183,6 +185,39 @@ impl Parser {
         self.expect(&Token::RParen)?;
         let body = self.parse_block()?;
         Ok(Stmt::While { cond, body })
+    }
+
+    fn parse_fn_def(&mut self) -> Result<Stmt, String> {
+        self.advance(); // consume 'fn'
+        let name = match self.advance() {
+            Token::Word(w) | Token::Ident(w) => w,
+            t => return Err(format!("nom de fonction attendu après 'fn', obtenu {:?}", t)),
+        };
+        self.expect(&Token::LParen)?;
+        let mut params = Vec::new();
+        while *self.peek() != Token::RParen {
+            match self.advance() {
+                Token::Ident(p) | Token::Word(p) => params.push(p),
+                Token::Eof => return Err("')' attendu dans la liste des paramètres".to_string()),
+                t => return Err(format!("nom de paramètre attendu, obtenu {:?}", t)),
+            }
+        }
+        self.expect(&Token::RParen)?;
+        let body = self.parse_block()?;
+        Ok(Stmt::FnDef { name, params, body })
+    }
+
+    fn parse_return(&mut self) -> Result<Stmt, String> {
+        self.advance(); // consume 'return'
+        match self.peek() {
+            Token::Newline | Token::Semi | Token::RBrace | Token::Eof => {
+                Ok(Stmt::Return(None))
+            }
+            _ => {
+                let value = self.parse_value()?;
+                Ok(Stmt::Return(Some(value)))
+            }
+        }
     }
 
     fn parse_block(&mut self) -> Result<Block, String> {
@@ -350,6 +385,8 @@ impl Parser {
                 Token::Where => { self.advance(); args.push(Arg::Word("where".into())); }
                 Token::Map => { self.advance(); args.push(Arg::Word("map".into())); }
                 Token::Count => { self.advance(); args.push(Arg::Word("count".into())); }
+                Token::Fn => { self.advance(); args.push(Arg::Word("fn".into())); }
+                Token::Return => { self.advance(); args.push(Arg::Word("return".into())); }
                 Token::LParen => {
                     self.advance();
                     let expr = self.parse_expr()?;
@@ -529,10 +566,20 @@ impl Parser {
                 Ok(expr)
             }
             Token::Ident(name) => {
-                Err(format!(
-                    "identifiant inattendu '{}' — utilisez ${} pour accéder à une variable",
-                    name, name
-                ))
+                self.advance();
+                let mut args = Vec::new();
+                loop {
+                    match self.peek() {
+                        Token::Int(_) | Token::Float(_) | Token::Str(_)
+                        | Token::InterpStr(_) | Token::Var(_) | Token::True
+                        | Token::False | Token::LParen | Token::Ident(_)
+                        | Token::Minus | Token::Not => {
+                            args.push(self.parse_unary()?);
+                        }
+                        _ => break,
+                    }
+                }
+                Ok(Expr::Call { name, args })
             }
             t => Err(format!("expression attendue, obtenu {:?}", t)),
         }

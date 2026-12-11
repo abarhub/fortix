@@ -247,6 +247,8 @@ impl Lexer {
             "where" => Token::Where,
             "map" => Token::Map,
             "count" => Token::Count,
+            "fn" => Token::Fn,
+            "return" => Token::Return,
             _ => fallback(word.to_string()),
         }
     }

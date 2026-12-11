@@ -22,6 +22,12 @@ pub enum Stmt {
         cond: Expr,
         body: Block,
     },
+    FnDef {
+        name: String,
+        params: Vec<String>,
+        body: Block,
+    },
+    Return(Option<Expr>),
 }
 
 #[derive(Debug, Clone)]
@@ -81,6 +87,10 @@ pub enum Expr {
     Range {
         from: Box<Expr>,
         to: Box<Expr>,
+    },
+    Call {
+        name: String,
+        args: Vec<Expr>,
     },
 }
 
