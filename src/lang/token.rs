@@ -22,6 +22,10 @@ pub enum Token {
     Not,
     True,
     False,
+    Each,
+    Where,
+    Map,
+    Count,
 
     // Operators
     Plus,

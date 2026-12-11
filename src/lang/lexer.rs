@@ -243,6 +243,10 @@ impl Lexer {
             "not" => Token::Not,
             "true" => Token::True,
             "false" => Token::False,
+            "each" => Token::Each,
+            "where" => Token::Where,
+            "map" => Token::Map,
+            "count" => Token::Count,
             _ => fallback(word.to_string()),
         }
     }
@@ -592,6 +596,37 @@ mod tests {
                 Token::Minus,
                 Token::Int(5),
                 Token::RParen,
+                Token::Eof
+            ]
+        );
+    }
+
+    #[test]
+    fn stream_keywords() {
+        let tokens = lex("each where map count");
+        assert_eq!(
+            tokens,
+            vec![Token::Each, Token::Where, Token::Map, Token::Count, Token::Eof]
+        );
+    }
+
+    #[test]
+    fn stream_pipeline() {
+        let tokens = lex("(1..5) | each { echo $it }");
+        assert_eq!(
+            tokens,
+            vec![
+                Token::LParen,
+                Token::Int(1),
+                Token::DotDot,
+                Token::Int(5),
+                Token::RParen,
+                Token::Pipe,
+                Token::Each,
+                Token::LBrace,
+                Token::Word("echo".into()),
+                Token::Var("it".into()),
+                Token::RBrace,
                 Token::Eof
             ]
         );

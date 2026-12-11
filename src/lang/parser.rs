@@ -162,17 +162,18 @@ impl Parser {
         };
         self.expect(&Token::In)?;
         self.expect(&Token::LParen)?;
-        let from = self.parse_expr()?;
-        self.expect(&Token::DotDot)?;
-        let to = self.parse_expr()?;
+        let range = self.parse_expr()?;
         self.expect(&Token::RParen)?;
         let body = self.parse_block()?;
-        Ok(Stmt::For {
-            var,
-            from,
-            to,
-            body,
-        })
+        match range {
+            Expr::Range { from, to } => Ok(Stmt::For {
+                var,
+                from: *from,
+                to: *to,
+                body,
+            }),
+            _ => Err("intervalle (from..to) attendu dans 'for'".to_string()),
+        }
     }
 
     fn parse_while(&mut self) -> Result<Stmt, String> {
@@ -206,11 +207,12 @@ impl Parser {
     }
 
     fn parse_pipeline(&mut self) -> Result<Pipeline, String> {
-        let mut commands = vec![self.parse_command()?];
+        let first = self.parse_pipe_step(true)?;
+        let mut steps = vec![first];
 
         while *self.peek() == Token::Pipe {
             self.advance();
-            commands.push(self.parse_command()?);
+            steps.push(self.parse_pipe_step(false)?);
         }
 
         let redirect = match self.peek() {
@@ -233,7 +235,42 @@ impl Parser {
             _ => None,
         };
 
-        Ok(Pipeline { commands, redirect })
+        Ok(Pipeline { steps, redirect })
+    }
+
+    fn parse_pipe_step(&mut self, is_first: bool) -> Result<PipeStep, String> {
+        match self.peek() {
+            Token::Each => {
+                self.advance();
+                let body = self.parse_block()?;
+                Ok(PipeStep::Each(body))
+            }
+            Token::Where => {
+                self.advance();
+                self.expect(&Token::LParen)?;
+                let cond = self.parse_expr()?;
+                self.expect(&Token::RParen)?;
+                Ok(PipeStep::Where(cond))
+            }
+            Token::Map => {
+                self.advance();
+                self.expect(&Token::LParen)?;
+                let expr = self.parse_expr()?;
+                self.expect(&Token::RParen)?;
+                Ok(PipeStep::Map(expr))
+            }
+            Token::Count => {
+                self.advance();
+                Ok(PipeStep::Count)
+            }
+            Token::LParen if is_first => {
+                self.advance();
+                let expr = self.parse_expr()?;
+                self.expect(&Token::RParen)?;
+                Ok(PipeStep::Expr(expr))
+            }
+            _ => Ok(PipeStep::Command(self.parse_command()?)),
+        }
     }
 
     fn parse_command(&mut self) -> Result<Command, String> {
@@ -304,11 +341,15 @@ impl Parser {
                     self.advance();
                     args.push(Arg::Word(">=".into()));
                 }
-                Token::Else | Token::In | Token::And | Token::Or | Token::Not => {
-                    let w = format!("{:?}", self.peek()).to_lowercase();
-                    self.advance();
-                    args.push(Arg::Word(w));
-                }
+                Token::Else => { self.advance(); args.push(Arg::Word("else".into())); }
+                Token::In => { self.advance(); args.push(Arg::Word("in".into())); }
+                Token::And => { self.advance(); args.push(Arg::Word("and".into())); }
+                Token::Or => { self.advance(); args.push(Arg::Word("or".into())); }
+                Token::Not => { self.advance(); args.push(Arg::Word("not".into())); }
+                Token::Each => { self.advance(); args.push(Arg::Word("each".into())); }
+                Token::Where => { self.advance(); args.push(Arg::Word("where".into())); }
+                Token::Map => { self.advance(); args.push(Arg::Word("map".into())); }
+                Token::Count => { self.advance(); args.push(Arg::Word("count".into())); }
                 Token::LParen => {
                     self.advance();
                     let expr = self.parse_expr()?;
@@ -325,7 +366,17 @@ impl Parser {
     // --- expressions (recursive descent with precedence) ---
 
     fn parse_expr(&mut self) -> Result<Expr, String> {
-        self.parse_or()
+        let left = self.parse_or()?;
+        if *self.peek() == Token::DotDot {
+            self.advance();
+            let right = self.parse_or()?;
+            Ok(Expr::Range {
+                from: Box::new(left),
+                to: Box::new(right),
+            })
+        } else {
+            Ok(left)
+        }
     }
 
     fn parse_or(&mut self) -> Result<Expr, String> {
@@ -504,9 +555,14 @@ mod tests {
         assert_eq!(stmts.len(), 1);
         match &stmts[0] {
             Stmt::Pipeline(p) => {
-                assert_eq!(p.commands.len(), 1);
-                assert_eq!(p.commands[0].name, "echo");
-                assert_eq!(p.commands[0].args.len(), 2);
+                assert_eq!(p.steps.len(), 1);
+                match &p.steps[0] {
+                    PipeStep::Command(c) => {
+                        assert_eq!(c.name, "echo");
+                        assert_eq!(c.args.len(), 2);
+                    }
+                    _ => panic!("expected command"),
+                }
             }
             _ => panic!("expected pipeline"),
         }
@@ -541,9 +597,14 @@ mod tests {
         let stmts = parse("cat file | echo");
         match &stmts[0] {
             Stmt::Pipeline(p) => {
-                assert_eq!(p.commands.len(), 2);
-                assert_eq!(p.commands[0].name, "cat");
-                assert_eq!(p.commands[1].name, "echo");
+                assert_eq!(p.steps.len(), 2);
+                match (&p.steps[0], &p.steps[1]) {
+                    (PipeStep::Command(c0), PipeStep::Command(c1)) => {
+                        assert_eq!(c0.name, "cat");
+                        assert_eq!(c1.name, "echo");
+                    }
+                    _ => panic!("expected commands"),
+                }
             }
             _ => panic!("expected pipeline"),
         }
@@ -554,6 +615,7 @@ mod tests {
         let stmts = parse("echo hello > out.txt");
         match &stmts[0] {
             Stmt::Pipeline(p) => {
+                assert_eq!(p.steps.len(), 1);
                 assert!(p.redirect.is_some());
                 let r = p.redirect.as_ref().unwrap();
                 assert!(!r.append);
@@ -654,8 +716,13 @@ mod tests {
         let stmts = parse("echo ($x + 1)");
         match &stmts[0] {
             Stmt::Pipeline(p) => {
-                assert_eq!(p.commands[0].args.len(), 1);
-                assert!(matches!(p.commands[0].args[0], Arg::Expr(_)));
+                match &p.steps[0] {
+                    PipeStep::Command(c) => {
+                        assert_eq!(c.args.len(), 1);
+                        assert!(matches!(c.args[0], Arg::Expr(_)));
+                    }
+                    _ => panic!("expected command"),
+                }
             }
             _ => panic!("expected pipeline"),
         }
@@ -670,6 +737,45 @@ mod tests {
                 assert!(matches!(value, Expr::Str(s) if s == "Alice"));
             }
             _ => panic!("expected assign"),
+        }
+    }
+
+    #[test]
+    fn parse_range_expr() {
+        let stmts = parse("x = (1..10)");
+        match &stmts[0] {
+            Stmt::Assign { value, .. } => {
+                assert!(matches!(value, Expr::Range { .. }));
+            }
+            _ => panic!("expected assign"),
+        }
+    }
+
+    #[test]
+    fn parse_expr_pipe_step() {
+        let stmts = parse("(1..5) | each { echo $it }");
+        match &stmts[0] {
+            Stmt::Pipeline(p) => {
+                assert_eq!(p.steps.len(), 2);
+                assert!(matches!(p.steps[0], PipeStep::Expr(_)));
+                assert!(matches!(p.steps[1], PipeStep::Each(_)));
+            }
+            _ => panic!("expected pipeline"),
+        }
+    }
+
+    #[test]
+    fn parse_where_map_count() {
+        let stmts = parse("(1..10) | where ($it > 5) | map ($it * 2) | count");
+        match &stmts[0] {
+            Stmt::Pipeline(p) => {
+                assert_eq!(p.steps.len(), 4);
+                assert!(matches!(p.steps[0], PipeStep::Expr(_)));
+                assert!(matches!(p.steps[1], PipeStep::Where(_)));
+                assert!(matches!(p.steps[2], PipeStep::Map(_)));
+                assert!(matches!(p.steps[3], PipeStep::Count));
+            }
+            _ => panic!("expected pipeline"),
         }
     }
 }

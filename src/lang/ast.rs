@@ -26,8 +26,18 @@ pub enum Stmt {
 
 #[derive(Debug, Clone)]
 pub struct Pipeline {
-    pub commands: Vec<Command>,
+    pub steps: Vec<PipeStep>,
     pub redirect: Option<Redirect>,
+}
+
+#[derive(Debug, Clone)]
+pub enum PipeStep {
+    Command(Command),
+    Expr(Expr),
+    Each(Block),
+    Where(Expr),
+    Map(Expr),
+    Count,
 }
 
 #[derive(Debug, Clone)]
@@ -67,6 +77,10 @@ pub enum Expr {
     UnaryOp {
         op: UnaryOp,
         operand: Box<Expr>,
+    },
+    Range {
+        from: Box<Expr>,
+        to: Box<Expr>,
     },
 }
 

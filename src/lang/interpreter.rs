@@ -6,9 +6,47 @@ use crate::utils::normalize;
 use super::ast::*;
 use super::value::Value;
 
+enum PipeData {
+    None,
+    Text(String),
+    Stream(Vec<Value>),
+}
+
+impl PipeData {
+    fn to_stream(&self) -> Vec<Value> {
+        match self {
+            PipeData::Stream(v) => v.clone(),
+            PipeData::Text(s) => s
+                .split('\n')
+                .filter(|l| !l.is_empty())
+                .map(|l| Value::Str(l.to_string()))
+                .collect(),
+            PipeData::None => vec![],
+        }
+    }
+
+    fn to_text(&self) -> String {
+        match self {
+            PipeData::Text(s) => s.clone(),
+            PipeData::Stream(v) if v.is_empty() => String::new(),
+            PipeData::Stream(v) => {
+                let mut s = String::new();
+                for val in v {
+                    s.push_str(&val.to_string());
+                    s.push('\n');
+                }
+                s
+            }
+            PipeData::None => String::new(),
+        }
+    }
+}
+
 pub struct Interpreter {
     pub variables: HashMap<String, Value>,
     pub should_exit: bool,
+    capturing: bool,
+    captured_output: String,
 }
 
 impl Interpreter {
@@ -16,6 +54,8 @@ impl Interpreter {
         Interpreter {
             variables: HashMap::new(),
             should_exit: false,
+            capturing: false,
+            captured_output: String::new(),
         }
     }
 
@@ -28,7 +68,7 @@ impl Interpreter {
         password: &str,
     ) {
         for stmt in stmts {
-            self.exec_stmt(stmt, fs, cwd, disk_path, password, None);
+            self.exec_stmt(stmt, fs, cwd, disk_path, password);
             if self.should_exit {
                 break;
             }
@@ -44,11 +84,29 @@ impl Interpreter {
         password: &str,
     ) {
         for stmt in block {
-            self.exec_stmt(stmt, fs, cwd, disk_path, password, None);
+            self.exec_stmt(stmt, fs, cwd, disk_path, password);
             if self.should_exit {
                 break;
             }
         }
+    }
+
+    fn exec_block_capture(
+        &mut self,
+        block: &[Stmt],
+        fs: &mut Filesystem,
+        cwd: &mut String,
+        disk_path: &str,
+        password: &str,
+    ) -> String {
+        let was_capturing = self.capturing;
+        let prev_output = std::mem::take(&mut self.captured_output);
+        self.capturing = true;
+        self.exec_block(block, fs, cwd, disk_path, password);
+        let output = std::mem::take(&mut self.captured_output);
+        self.capturing = was_capturing;
+        self.captured_output = prev_output;
+        output
     }
 
     fn exec_stmt(
@@ -58,7 +116,6 @@ impl Interpreter {
         cwd: &mut String,
         disk_path: &str,
         password: &str,
-        input: Option<&str>,
     ) -> String {
         match stmt {
             Stmt::Assign { name, value } => {
@@ -71,7 +128,7 @@ impl Interpreter {
                 String::new()
             }
             Stmt::Pipeline(pipeline) => {
-                self.exec_pipeline(pipeline, fs, cwd, disk_path, password, input)
+                self.exec_pipeline(pipeline, fs, cwd, disk_path, password)
             }
             Stmt::If {
                 cond,
@@ -151,16 +208,17 @@ impl Interpreter {
         cwd: &mut String,
         disk_path: &str,
         password: &str,
-        input: Option<&str>,
     ) -> String {
-        let mut current_input = input.map(|s| s.to_string());
+        let mut data = PipeData::None;
 
-        for cmd in &pipeline.commands {
-            let output = self.exec_command(cmd, fs, cwd, disk_path, password, current_input.as_deref());
-            current_input = Some(output);
+        for step in &pipeline.steps {
+            data = self.exec_pipe_step(step, data, fs, cwd, disk_path, password);
+            if self.should_exit {
+                break;
+            }
         }
 
-        let output = current_input.unwrap_or_default();
+        let output = data.to_text();
 
         if let Some(redirect) = &pipeline.redirect {
             let target = self.resolve_redirect_target(&redirect.target);
@@ -177,14 +235,94 @@ impl Interpreter {
             }
             fs.save(disk_path, password);
             String::new()
-        } else {
-            if !output.is_empty() {
+        } else if !output.is_empty() {
+            if self.capturing {
+                self.captured_output.push_str(&output);
+            } else {
                 print!("{}", output);
                 if !output.ends_with('\n') {
                     println!();
                 }
             }
             output
+        } else {
+            String::new()
+        }
+    }
+
+    fn exec_pipe_step(
+        &mut self,
+        step: &PipeStep,
+        input: PipeData,
+        fs: &mut Filesystem,
+        cwd: &mut String,
+        disk_path: &str,
+        password: &str,
+    ) -> PipeData {
+        match step {
+            PipeStep::Command(cmd) => {
+                let text_input = match &input {
+                    PipeData::None => None,
+                    other => Some(other.to_text()),
+                };
+                let output =
+                    self.exec_command(cmd, fs, cwd, disk_path, password, text_input.as_deref());
+                PipeData::Text(output)
+            }
+            PipeStep::Expr(expr) => match self.eval_expr(expr) {
+                Ok(Value::Stream(v)) => PipeData::Stream(v),
+                Ok(v) => PipeData::Text(format!("{}\n", v)),
+                Err(e) => {
+                    eprintln!("erreur: {}", e);
+                    PipeData::None
+                }
+            },
+            PipeStep::Each(block) => {
+                let stream = input.to_stream();
+                let mut outputs = Vec::new();
+                for val in stream {
+                    self.variables.insert("it".to_string(), val);
+                    let out = self.exec_block_capture(block, fs, cwd, disk_path, password);
+                    if !out.is_empty() {
+                        for line in out.split('\n').filter(|l| !l.is_empty()) {
+                            outputs.push(Value::Str(line.to_string()));
+                        }
+                    }
+                    if self.should_exit {
+                        break;
+                    }
+                }
+                PipeData::Stream(outputs)
+            }
+            PipeStep::Where(expr) => {
+                let stream = input.to_stream();
+                let mut filtered = Vec::new();
+                for val in stream {
+                    self.variables.insert("it".to_string(), val.clone());
+                    match self.eval_expr(expr) {
+                        Ok(v) if v.is_truthy() => filtered.push(val),
+                        Err(e) => eprintln!("erreur: {}", e),
+                        _ => {}
+                    }
+                }
+                PipeData::Stream(filtered)
+            }
+            PipeStep::Map(expr) => {
+                let stream = input.to_stream();
+                let mut mapped = Vec::new();
+                for val in stream {
+                    self.variables.insert("it".to_string(), val);
+                    match self.eval_expr(expr) {
+                        Ok(v) => mapped.push(v),
+                        Err(e) => eprintln!("erreur: {}", e),
+                    }
+                }
+                PipeData::Stream(mapped)
+            }
+            PipeStep::Count => {
+                let stream = input.to_stream();
+                PipeData::Text(format!("{}\n", stream.len()))
+            }
         }
     }
 
@@ -333,6 +471,12 @@ impl Interpreter {
                     UnaryOp::Neg => val.neg(),
                     UnaryOp::Not => Ok(Value::Bool(!val.is_truthy())),
                 }
+            }
+            Expr::Range { from, to } => {
+                let from_val = self.eval_expr(from)?.as_int()?;
+                let to_val = self.eval_expr(to)?.as_int()?;
+                let values: Vec<Value> = (from_val..=to_val).map(Value::Int).collect();
+                Ok(Value::Stream(values))
             }
         }
     }
@@ -513,5 +657,79 @@ mod tests {
     fn test_not() {
         let (interp, _, _) = run_capture("x = (not true)");
         assert_eq!(interp.variables.get("x"), Some(&Value::Bool(false)));
+    }
+
+    #[test]
+    fn test_range_produces_stream() {
+        let (interp, _, _) = run_capture("r = (1..5)");
+        match interp.variables.get("r") {
+            Some(Value::Stream(v)) => {
+                assert_eq!(v.len(), 5);
+                assert_eq!(v[0], Value::Int(1));
+                assert_eq!(v[4], Value::Int(5));
+            }
+            other => panic!("expected stream, got {:?}", other),
+        }
+    }
+
+    #[test]
+    fn test_each_iterates() {
+        let (interp, _, _) =
+            run_capture("sum = 0 ; (1..5) | each { sum = ($sum + $it) }");
+        assert_eq!(interp.variables.get("sum"), Some(&Value::Int(15)));
+    }
+
+    #[test]
+    fn test_where_filters() {
+        let (interp, _, _) = run_capture(
+            "r = (1..10) ; cnt = 0 ; ($r) | where ($it > 5) | each { cnt = ($cnt + 1) }",
+        );
+        assert_eq!(interp.variables.get("cnt"), Some(&Value::Int(5)));
+    }
+
+    #[test]
+    fn test_map_transforms() {
+        let (interp, _, _) =
+            run_capture("sum = 0 ; (1..3) | map ($it * 10) | each { sum = ($sum + $it) }");
+        assert_eq!(interp.variables.get("sum"), Some(&Value::Int(60)));
+    }
+
+    #[test]
+    fn test_count_elements() {
+        let path = std::env::temp_dir().join("pocshell_test_count.fs");
+        let path_str = path.to_str().unwrap();
+        let mut interp = Interpreter::new();
+        let mut fs = Filesystem::create();
+        let mut cwd = String::from("/");
+        let tokens = Lexer::new("(1..10) | where ($it % 2 == 0) | count > /count.txt")
+            .tokenize()
+            .unwrap();
+        let stmts = Parser::new(tokens).parse_program().unwrap();
+        interp.exec(&stmts, &mut fs, &mut cwd, path_str, "test");
+        let ino = fs.find("/count.txt").expect("file should exist");
+        let data = fs.read_file_data(ino);
+        assert_eq!(String::from_utf8_lossy(&data), "5\n");
+        std::fs::remove_file(&path).ok();
+    }
+
+    #[test]
+    fn test_stream_chain() {
+        let (interp, _, _) = run_capture(
+            "total = 0 ; (1..100) | where ($it % 3 == 0) | map ($it * 2) | each { total = ($total + $it) }",
+        );
+        let expected: i64 = (1..=100).filter(|x| x % 3 == 0).map(|x| x * 2).sum();
+        assert_eq!(interp.variables.get("total"), Some(&Value::Int(expected)));
+    }
+
+    #[test]
+    fn test_it_variable() {
+        let (interp, _, _) = run_capture("(5..5) | each { x = $it }");
+        assert_eq!(interp.variables.get("x"), Some(&Value::Int(5)));
+    }
+
+    #[test]
+    fn test_stream_assign_and_reuse() {
+        let (interp, _, _) = run_capture("r = (1..3) ; sum = 0 ; ($r) | each { sum = ($sum + $it) }");
+        assert_eq!(interp.variables.get("sum"), Some(&Value::Int(6)));
     }
 }
