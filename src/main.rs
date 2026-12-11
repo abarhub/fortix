@@ -2,13 +2,14 @@ mod consts;
 mod crypto;
 mod filesystem;
 mod inode;
+mod lang;
 mod utils;
 
 use std::io::{self, BufRead, Write};
 
 use consts::DEFAULT_PATH;
 use filesystem::Filesystem;
-use utils::normalize;
+use lang::interpreter::Interpreter;
 
 fn main() {
     let disk_path = std::env::args()
@@ -30,7 +31,10 @@ fn main() {
     };
 
     let mut cwd = String::from("/");
+    let mut interp = Interpreter::new();
     let stdin = io::stdin();
+    let mut buffer = String::new();
+    let mut brace_depth: i32 = 0;
 
     print!("{}> ", cwd);
     io::stdout().flush().unwrap();
@@ -40,55 +44,67 @@ fn main() {
             Ok(l) => l,
             Err(_) => break,
         };
-        let cmd = line.trim();
+        let trimmed = line.trim();
 
-        if cmd.is_empty() {
-            // nothing
-        } else if cmd == "exit" {
-            break;
-        } else if cmd == "pwd" {
-            println!("{}", cwd);
-        } else if cmd == "ls" {
-            fs.list(&cwd);
-        } else if let Some(rest) = cmd.strip_prefix("cd ") {
-            let target = rest.trim();
-            let mut new_dir = normalize(&cwd, target);
-            if !new_dir.ends_with('/') {
-                new_dir.push('/');
-            }
-            cwd = new_dir;
-        } else if let Some(rest) = cmd.strip_prefix("rm ") {
-            let path = normalize(&cwd, rest.trim());
-            if fs.rm(&path) {
-                fs.save(&disk_path, &password);
-            }
-        } else if let Some(rest) = cmd.strip_prefix("cat ") {
-            let path = normalize(&cwd, rest.trim());
-            fs.cat(&path);
-        } else if let Some(rest) = cmd.strip_prefix("echo ") {
-            if let Some(pos) = rest.rfind('>') {
-                let filename = rest[pos + 1..].trim();
-                if !filename.is_empty() {
-                    let text = rest[..pos].trim_end();
-                    let path = normalize(&cwd, filename);
-                    fs.write_file(&path, text.as_bytes());
-                    fs.save(&disk_path, &password);
-                } else {
-                    println!("{}", rest);
-                }
-            } else {
-                println!("{}", rest);
-            }
-        } else if cmd == "echo" {
-            println!();
+        brace_depth += count_brace_depth(trimmed);
+
+        if buffer.is_empty() {
+            buffer = trimmed.to_string();
         } else {
-            eprintln!(
-                "{}: command not found",
-                cmd.split_whitespace().next().unwrap_or(cmd)
-            );
+            buffer.push('\n');
+            buffer.push_str(trimmed);
+        }
+
+        if brace_depth > 0 {
+            print!("... ");
+            io::stdout().flush().unwrap();
+            continue;
+        }
+        brace_depth = 0;
+
+        if !buffer.is_empty() {
+            if let Err(e) = lang::run(&buffer, &mut interp, &mut fs, &mut cwd, &disk_path, &password) {
+                eprintln!("erreur: {}", e);
+            }
+        }
+        buffer.clear();
+
+        if interp.should_exit {
+            break;
         }
 
         print!("{}> ", cwd);
         io::stdout().flush().unwrap();
     }
+}
+
+fn count_brace_depth(line: &str) -> i32 {
+    let mut depth = 0i32;
+    let mut in_single = false;
+    let mut in_double = false;
+    let mut escape = false;
+
+    for c in line.chars() {
+        if escape {
+            escape = false;
+            continue;
+        }
+        if c == '\\' && in_double {
+            escape = true;
+            continue;
+        }
+        if c == '\'' && !in_double {
+            in_single = !in_single;
+        } else if c == '"' && !in_single {
+            in_double = !in_double;
+        } else if !in_single && !in_double {
+            match c {
+                '{' => depth += 1,
+                '}' => depth -= 1,
+                '#' => break,
+                _ => {}
+            }
+        }
+    }
+    depth
 }

@@ -1,5 +1,3 @@
-use std::io::{self, Write};
-
 use chacha20poly1305::aead::{Aead, KeyInit};
 use chacha20poly1305::{ChaCha20Poly1305, Key, Nonce};
 
@@ -275,20 +273,18 @@ impl Filesystem {
         }
     }
 
-    pub fn cat(&self, path: &str) {
+    pub fn cat_str(&self, path: &str) -> String {
         match self.find(path) {
             Some(ino) => {
                 let data = self.read_file_data(ino);
-                io::stdout().write_all(&data).unwrap();
-                if !data.ends_with(b"\n") {
-                    println!();
-                }
+                let s = String::from_utf8_lossy(&data).to_string();
+                if s.ends_with('\n') { s } else { format!("{}\n", s) }
             }
-            None => eprintln!("cat: {}: file not found", path),
+            None => format!("cat: {}: fichier introuvable\n", path),
         }
     }
 
-    pub fn list(&self, cwd: &str) {
+    pub fn list_str(&self, cwd: &str) -> String {
         let count = self.inode_count();
         let mut entries: Vec<(String, Option<u64>)> = Vec::new();
 
@@ -322,13 +318,16 @@ impl Filesystem {
             }
         }
 
+        let mut output = String::new();
         for (name, modified) in &entries {
             match modified {
-                Some(ts) => println!("{}  {}", format_ts(*ts), name),
-                None => println!("{:>16}  {}", "", name),
+                Some(ts) => output.push_str(&format!("{}  {}\n", format_ts(*ts), name)),
+                None => output.push_str(&format!("{:>16}  {}\n", "", name)),
             }
         }
+        output
     }
+
 
     // ---- Persistence ----
 

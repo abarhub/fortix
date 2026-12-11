@@ -1,0 +1,675 @@
+use super::ast::*;
+use super::token::Token;
+
+pub struct Parser {
+    tokens: Vec<Token>,
+    pos: usize,
+}
+
+impl Parser {
+    pub fn new(tokens: Vec<Token>) -> Self {
+        Parser { tokens, pos: 0 }
+    }
+
+    fn peek(&self) -> &Token {
+        self.tokens.get(self.pos).unwrap_or(&Token::Eof)
+    }
+
+    fn at(&self, offset: usize) -> &Token {
+        self.tokens.get(self.pos + offset).unwrap_or(&Token::Eof)
+    }
+
+    fn advance(&mut self) -> Token {
+        let tok = self.tokens.get(self.pos).cloned().unwrap_or(Token::Eof);
+        self.pos += 1;
+        tok
+    }
+
+    fn expect(&mut self, expected: &Token) -> Result<(), String> {
+        let tok = self.advance();
+        if tok == *expected {
+            Ok(())
+        } else {
+            Err(format!("attendu {:?}, obtenu {:?}", expected, tok))
+        }
+    }
+
+    fn skip_terminators(&mut self) {
+        while matches!(self.peek(), Token::Newline | Token::Semi) {
+            self.advance();
+        }
+    }
+
+    // --- program ---
+
+    pub fn parse_program(&mut self) -> Result<Vec<Stmt>, String> {
+        let mut stmts = Vec::new();
+        self.skip_terminators();
+        while *self.peek() != Token::Eof {
+            stmts.push(self.parse_stmt()?);
+            self.skip_terminators();
+        }
+        Ok(stmts)
+    }
+
+    // --- statements ---
+
+    fn parse_stmt(&mut self) -> Result<Stmt, String> {
+        match self.peek() {
+            Token::If => self.parse_if(),
+            Token::For => self.parse_for(),
+            Token::While => self.parse_while(),
+            _ => {
+                if self.is_assign() {
+                    self.parse_assign()
+                } else {
+                    self.parse_pipeline_stmt()
+                }
+            }
+        }
+    }
+
+    fn is_assign(&self) -> bool {
+        matches!(self.peek(), Token::Word(_)) && matches!(self.at(1), Token::Assign)
+    }
+
+    fn parse_assign(&mut self) -> Result<Stmt, String> {
+        let name = match self.advance() {
+            Token::Word(n) => n,
+            t => return Err(format!("nom de variable attendu, obtenu {:?}", t)),
+        };
+        self.expect(&Token::Assign)?;
+        let value = self.parse_value()?;
+        Ok(Stmt::Assign { name, value })
+    }
+
+    fn parse_value(&mut self) -> Result<Expr, String> {
+        match self.peek().clone() {
+            Token::LParen => {
+                self.advance();
+                let expr = self.parse_expr()?;
+                self.expect(&Token::RParen)?;
+                Ok(expr)
+            }
+            Token::Int(n) => {
+                self.advance();
+                Ok(Expr::Int(n))
+            }
+            Token::Float(f) => {
+                self.advance();
+                Ok(Expr::Float(f))
+            }
+            Token::Str(s) => {
+                self.advance();
+                Ok(Expr::Str(s))
+            }
+            Token::InterpStr(s) => {
+                self.advance();
+                Ok(Expr::InterpStr(s))
+            }
+            Token::True => {
+                self.advance();
+                Ok(Expr::Bool(true))
+            }
+            Token::False => {
+                self.advance();
+                Ok(Expr::Bool(false))
+            }
+            Token::Var(name) => {
+                self.advance();
+                Ok(Expr::Var(name))
+            }
+            Token::Word(w) => {
+                self.advance();
+                Ok(Expr::Str(w))
+            }
+            t => Err(format!("valeur attendue, obtenu {:?}", t)),
+        }
+    }
+
+    // --- control flow ---
+
+    fn parse_if(&mut self) -> Result<Stmt, String> {
+        self.advance(); // consume 'if'
+        self.expect(&Token::LParen)?;
+        let cond = self.parse_expr()?;
+        self.expect(&Token::RParen)?;
+        let then_block = self.parse_block()?;
+
+        let else_block = if *self.peek() == Token::Else {
+            self.advance();
+            if *self.peek() == Token::If {
+                Some(vec![self.parse_if()?])
+            } else {
+                Some(self.parse_block()?)
+            }
+        } else {
+            None
+        };
+
+        Ok(Stmt::If {
+            cond,
+            then_block,
+            else_block,
+        })
+    }
+
+    fn parse_for(&mut self) -> Result<Stmt, String> {
+        self.advance(); // consume 'for'
+        let var = match self.advance() {
+            Token::Word(w) | Token::Ident(w) => w,
+            t => return Err(format!("nom de variable attendu après 'for', obtenu {:?}", t)),
+        };
+        self.expect(&Token::In)?;
+        self.expect(&Token::LParen)?;
+        let from = self.parse_expr()?;
+        self.expect(&Token::DotDot)?;
+        let to = self.parse_expr()?;
+        self.expect(&Token::RParen)?;
+        let body = self.parse_block()?;
+        Ok(Stmt::For {
+            var,
+            from,
+            to,
+            body,
+        })
+    }
+
+    fn parse_while(&mut self) -> Result<Stmt, String> {
+        self.advance(); // consume 'while'
+        self.expect(&Token::LParen)?;
+        let cond = self.parse_expr()?;
+        self.expect(&Token::RParen)?;
+        let body = self.parse_block()?;
+        Ok(Stmt::While { cond, body })
+    }
+
+    fn parse_block(&mut self) -> Result<Block, String> {
+        self.expect(&Token::LBrace)?;
+        self.skip_terminators();
+        let mut stmts = Vec::new();
+        while *self.peek() != Token::RBrace {
+            if *self.peek() == Token::Eof {
+                return Err("'}' attendu, fin de fichier atteinte".to_string());
+            }
+            stmts.push(self.parse_stmt()?);
+            self.skip_terminators();
+        }
+        self.expect(&Token::RBrace)?;
+        Ok(stmts)
+    }
+
+    // --- pipeline ---
+
+    fn parse_pipeline_stmt(&mut self) -> Result<Stmt, String> {
+        Ok(Stmt::Pipeline(self.parse_pipeline()?))
+    }
+
+    fn parse_pipeline(&mut self) -> Result<Pipeline, String> {
+        let mut commands = vec![self.parse_command()?];
+
+        while *self.peek() == Token::Pipe {
+            self.advance();
+            commands.push(self.parse_command()?);
+        }
+
+        let redirect = match self.peek() {
+            Token::Gt | Token::Append => {
+                let append = *self.peek() == Token::Append;
+                self.advance();
+                let target = match self.advance() {
+                    Token::Word(w) | Token::Str(w) => w,
+                    Token::InterpStr(s) => s,
+                    Token::Var(v) => format!("${}", v),
+                    t => {
+                        return Err(format!(
+                            "nom de fichier attendu après redirection, obtenu {:?}",
+                            t
+                        ))
+                    }
+                };
+                Some(Redirect { append, target })
+            }
+            _ => None,
+        };
+
+        Ok(Pipeline { commands, redirect })
+    }
+
+    fn parse_command(&mut self) -> Result<Command, String> {
+        let name = match self.peek().clone() {
+            Token::Word(w) => {
+                self.advance();
+                w
+            }
+            t => return Err(format!("nom de commande attendu, obtenu {:?}", t)),
+        };
+
+        let mut args = Vec::new();
+        loop {
+            match self.peek().clone() {
+                Token::Word(w) => {
+                    self.advance();
+                    args.push(Arg::Word(w));
+                }
+                Token::Var(v) => {
+                    self.advance();
+                    args.push(Arg::Var(v));
+                }
+                Token::Str(s) => {
+                    self.advance();
+                    args.push(Arg::Str(s));
+                }
+                Token::InterpStr(s) => {
+                    self.advance();
+                    args.push(Arg::InterpStr(s));
+                }
+                Token::Int(n) => {
+                    self.advance();
+                    args.push(Arg::Word(n.to_string()));
+                }
+                Token::Float(f) => {
+                    self.advance();
+                    args.push(Arg::Word(f.to_string()));
+                }
+                Token::True => {
+                    self.advance();
+                    args.push(Arg::Word("true".into()));
+                }
+                Token::False => {
+                    self.advance();
+                    args.push(Arg::Word("false".into()));
+                }
+                Token::Assign => {
+                    self.advance();
+                    args.push(Arg::Word("=".into()));
+                }
+                Token::Eq => {
+                    self.advance();
+                    args.push(Arg::Word("==".into()));
+                }
+                Token::Ne => {
+                    self.advance();
+                    args.push(Arg::Word("!=".into()));
+                }
+                Token::Lt => {
+                    self.advance();
+                    args.push(Arg::Word("<".into()));
+                }
+                Token::Le => {
+                    self.advance();
+                    args.push(Arg::Word("<=".into()));
+                }
+                Token::Ge => {
+                    self.advance();
+                    args.push(Arg::Word(">=".into()));
+                }
+                Token::Else | Token::In | Token::And | Token::Or | Token::Not => {
+                    let w = format!("{:?}", self.peek()).to_lowercase();
+                    self.advance();
+                    args.push(Arg::Word(w));
+                }
+                Token::LParen => {
+                    self.advance();
+                    let expr = self.parse_expr()?;
+                    self.expect(&Token::RParen)?;
+                    args.push(Arg::Expr(expr));
+                }
+                _ => break,
+            }
+        }
+
+        Ok(Command { name, args })
+    }
+
+    // --- expressions (recursive descent with precedence) ---
+
+    fn parse_expr(&mut self) -> Result<Expr, String> {
+        self.parse_or()
+    }
+
+    fn parse_or(&mut self) -> Result<Expr, String> {
+        let mut left = self.parse_and_expr()?;
+        while *self.peek() == Token::Or {
+            self.advance();
+            let right = self.parse_and_expr()?;
+            left = Expr::BinOp {
+                left: Box::new(left),
+                op: BinOp::Or,
+                right: Box::new(right),
+            };
+        }
+        Ok(left)
+    }
+
+    fn parse_and_expr(&mut self) -> Result<Expr, String> {
+        let mut left = self.parse_comparison()?;
+        while *self.peek() == Token::And {
+            self.advance();
+            let right = self.parse_comparison()?;
+            left = Expr::BinOp {
+                left: Box::new(left),
+                op: BinOp::And,
+                right: Box::new(right),
+            };
+        }
+        Ok(left)
+    }
+
+    fn parse_comparison(&mut self) -> Result<Expr, String> {
+        let left = self.parse_additive()?;
+        let op = match self.peek() {
+            Token::Eq => Some(BinOp::Eq),
+            Token::Ne => Some(BinOp::Ne),
+            Token::Gt => Some(BinOp::Gt),
+            Token::Lt => Some(BinOp::Lt),
+            Token::Ge => Some(BinOp::Ge),
+            Token::Le => Some(BinOp::Le),
+            _ => None,
+        };
+        if let Some(op) = op {
+            self.advance();
+            let right = self.parse_additive()?;
+            Ok(Expr::BinOp {
+                left: Box::new(left),
+                op,
+                right: Box::new(right),
+            })
+        } else {
+            Ok(left)
+        }
+    }
+
+    fn parse_additive(&mut self) -> Result<Expr, String> {
+        let mut left = self.parse_multiplicative()?;
+        loop {
+            let op = match self.peek() {
+                Token::Plus => BinOp::Add,
+                Token::Minus => BinOp::Sub,
+                _ => break,
+            };
+            self.advance();
+            let right = self.parse_multiplicative()?;
+            left = Expr::BinOp {
+                left: Box::new(left),
+                op,
+                right: Box::new(right),
+            };
+        }
+        Ok(left)
+    }
+
+    fn parse_multiplicative(&mut self) -> Result<Expr, String> {
+        let mut left = self.parse_unary()?;
+        loop {
+            let op = match self.peek() {
+                Token::Star => BinOp::Mul,
+                Token::Slash => BinOp::Div,
+                Token::Percent => BinOp::Mod,
+                _ => break,
+            };
+            self.advance();
+            let right = self.parse_unary()?;
+            left = Expr::BinOp {
+                left: Box::new(left),
+                op,
+                right: Box::new(right),
+            };
+        }
+        Ok(left)
+    }
+
+    fn parse_unary(&mut self) -> Result<Expr, String> {
+        match self.peek() {
+            Token::Minus => {
+                self.advance();
+                let operand = self.parse_unary()?;
+                Ok(Expr::UnaryOp {
+                    op: UnaryOp::Neg,
+                    operand: Box::new(operand),
+                })
+            }
+            Token::Not => {
+                self.advance();
+                let operand = self.parse_unary()?;
+                Ok(Expr::UnaryOp {
+                    op: UnaryOp::Not,
+                    operand: Box::new(operand),
+                })
+            }
+            _ => self.parse_primary(),
+        }
+    }
+
+    fn parse_primary(&mut self) -> Result<Expr, String> {
+        match self.peek().clone() {
+            Token::Int(n) => {
+                self.advance();
+                Ok(Expr::Int(n))
+            }
+            Token::Float(f) => {
+                self.advance();
+                Ok(Expr::Float(f))
+            }
+            Token::Str(s) => {
+                self.advance();
+                Ok(Expr::Str(s))
+            }
+            Token::InterpStr(s) => {
+                self.advance();
+                Ok(Expr::InterpStr(s))
+            }
+            Token::True => {
+                self.advance();
+                Ok(Expr::Bool(true))
+            }
+            Token::False => {
+                self.advance();
+                Ok(Expr::Bool(false))
+            }
+            Token::Var(name) => {
+                self.advance();
+                Ok(Expr::Var(name))
+            }
+            Token::LParen => {
+                self.advance();
+                let expr = self.parse_expr()?;
+                self.expect(&Token::RParen)?;
+                Ok(expr)
+            }
+            Token::Ident(name) => {
+                Err(format!(
+                    "identifiant inattendu '{}' — utilisez ${} pour accéder à une variable",
+                    name, name
+                ))
+            }
+            t => Err(format!("expression attendue, obtenu {:?}", t)),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::lang::lexer::Lexer;
+
+    fn parse(input: &str) -> Vec<Stmt> {
+        let tokens = Lexer::new(input).tokenize().unwrap();
+        Parser::new(tokens).parse_program().unwrap()
+    }
+
+    #[test]
+    fn parse_echo() {
+        let stmts = parse("echo hello world");
+        assert_eq!(stmts.len(), 1);
+        match &stmts[0] {
+            Stmt::Pipeline(p) => {
+                assert_eq!(p.commands.len(), 1);
+                assert_eq!(p.commands[0].name, "echo");
+                assert_eq!(p.commands[0].args.len(), 2);
+            }
+            _ => panic!("expected pipeline"),
+        }
+    }
+
+    #[test]
+    fn parse_assign_int() {
+        let stmts = parse("x = 42");
+        match &stmts[0] {
+            Stmt::Assign { name, value } => {
+                assert_eq!(name, "x");
+                assert!(matches!(value, Expr::Int(42)));
+            }
+            _ => panic!("expected assign"),
+        }
+    }
+
+    #[test]
+    fn parse_assign_expr() {
+        let stmts = parse("x = ($a + 1)");
+        match &stmts[0] {
+            Stmt::Assign { name, value } => {
+                assert_eq!(name, "x");
+                assert!(matches!(value, Expr::BinOp { op: BinOp::Add, .. }));
+            }
+            _ => panic!("expected assign"),
+        }
+    }
+
+    #[test]
+    fn parse_pipe() {
+        let stmts = parse("cat file | echo");
+        match &stmts[0] {
+            Stmt::Pipeline(p) => {
+                assert_eq!(p.commands.len(), 2);
+                assert_eq!(p.commands[0].name, "cat");
+                assert_eq!(p.commands[1].name, "echo");
+            }
+            _ => panic!("expected pipeline"),
+        }
+    }
+
+    #[test]
+    fn parse_redirect() {
+        let stmts = parse("echo hello > out.txt");
+        match &stmts[0] {
+            Stmt::Pipeline(p) => {
+                assert!(p.redirect.is_some());
+                let r = p.redirect.as_ref().unwrap();
+                assert!(!r.append);
+                assert_eq!(r.target, "out.txt");
+            }
+            _ => panic!("expected pipeline"),
+        }
+    }
+
+    #[test]
+    fn parse_if_else() {
+        let stmts = parse("if ($x > 5) { echo big } else { echo small }");
+        match &stmts[0] {
+            Stmt::If {
+                cond,
+                then_block,
+                else_block,
+            } => {
+                assert!(matches!(cond, Expr::BinOp { op: BinOp::Gt, .. }));
+                assert_eq!(then_block.len(), 1);
+                assert!(else_block.is_some());
+            }
+            _ => panic!("expected if"),
+        }
+    }
+
+    #[test]
+    fn parse_for() {
+        let stmts = parse("for i in (1..10) { echo $i }");
+        match &stmts[0] {
+            Stmt::For {
+                var, from, to, body,
+            } => {
+                assert_eq!(var, "i");
+                assert!(matches!(from, Expr::Int(1)));
+                assert!(matches!(to, Expr::Int(10)));
+                assert_eq!(body.len(), 1);
+            }
+            _ => panic!("expected for"),
+        }
+    }
+
+    #[test]
+    fn parse_while() {
+        let stmts = parse("while ($x > 0) { x = ($x - 1) }");
+        match &stmts[0] {
+            Stmt::While { cond, body } => {
+                assert!(matches!(cond, Expr::BinOp { op: BinOp::Gt, .. }));
+                assert_eq!(body.len(), 1);
+            }
+            _ => panic!("expected while"),
+        }
+    }
+
+    #[test]
+    fn parse_semicolons() {
+        let stmts = parse("echo a ; echo b ; echo c");
+        assert_eq!(stmts.len(), 3);
+    }
+
+    #[test]
+    fn parse_nested_expr() {
+        let stmts = parse("x = (($a + $b) * 2)");
+        match &stmts[0] {
+            Stmt::Assign { value, .. } => {
+                assert!(matches!(value, Expr::BinOp { op: BinOp::Mul, .. }));
+            }
+            _ => panic!("expected assign"),
+        }
+    }
+
+    #[test]
+    fn parse_logical() {
+        let stmts = parse("if ($x > 0 and $x < 100) { echo ok }");
+        match &stmts[0] {
+            Stmt::If { cond, .. } => {
+                assert!(matches!(cond, Expr::BinOp { op: BinOp::And, .. }));
+            }
+            _ => panic!("expected if"),
+        }
+    }
+
+    #[test]
+    fn parse_else_if() {
+        let stmts = parse("if ($x > 10) { echo big } else if ($x > 5) { echo mid } else { echo small }");
+        match &stmts[0] {
+            Stmt::If { else_block, .. } => {
+                let eb = else_block.as_ref().unwrap();
+                assert_eq!(eb.len(), 1);
+                assert!(matches!(eb[0], Stmt::If { .. }));
+            }
+            _ => panic!("expected if"),
+        }
+    }
+
+    #[test]
+    fn parse_expr_as_arg() {
+        let stmts = parse("echo ($x + 1)");
+        match &stmts[0] {
+            Stmt::Pipeline(p) => {
+                assert_eq!(p.commands[0].args.len(), 1);
+                assert!(matches!(p.commands[0].args[0], Arg::Expr(_)));
+            }
+            _ => panic!("expected pipeline"),
+        }
+    }
+
+    #[test]
+    fn parse_string_assign() {
+        let stmts = parse(r#"name = "Alice""#);
+        match &stmts[0] {
+            Stmt::Assign { name, value } => {
+                assert_eq!(name, "name");
+                assert!(matches!(value, Expr::Str(s) if s == "Alice"));
+            }
+            _ => panic!("expected assign"),
+        }
+    }
+}
