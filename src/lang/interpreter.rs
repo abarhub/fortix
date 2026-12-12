@@ -196,28 +196,25 @@ impl Interpreter {
                 }
                 String::new()
             }
-            Stmt::For {
-                var,
-                from,
-                to,
-                body,
-            } => {
-                let from_val = match self.eval_expr(from, fs, cwd, disk_path, password).and_then(|v| v.as_int()) {
+            Stmt::For { var, iter, body } => {
+                let collection = match self.eval_expr(iter, fs, cwd, disk_path, password) {
                     Ok(v) => v,
                     Err(e) => {
                         eprintln!("erreur: {}", e);
                         return String::new();
                     }
                 };
-                let to_val = match self.eval_expr(to, fs, cwd, disk_path, password).and_then(|v| v.as_int()) {
-                    Ok(v) => v,
-                    Err(e) => {
-                        eprintln!("erreur: {}", e);
+                let items: Vec<Value> = match collection {
+                    Value::Stream(v) => v,
+                    Value::Str(s) => s.chars().map(|c| Value::Str(c.to_string())).collect(),
+                    Value::Map(entries) => entries.into_iter().map(|(k, _)| Value::Str(k)).collect(),
+                    other => {
+                        eprintln!("for: impossible d'itérer sur un {}", other.type_name());
                         return String::new();
                     }
                 };
-                for i in from_val..=to_val {
-                    self.variables.insert(var.clone(), Value::Int(i));
+                for item in items {
+                    self.variables.insert(var.clone(), item);
                     self.exec_block(body, fs, cwd, disk_path, password);
                     if self.continue_flag {
                         self.continue_flag = false;
@@ -1003,6 +1000,25 @@ impl Interpreter {
             "typeof" if ns.is_none() => {
                 let val = args.into_iter().next().unwrap_or(Value::Str(String::new()));
                 Some(Ok(Value::Str(val.type_name().to_string())))
+            }
+            "to_int" if ns.is_none() => {
+                let val = args.into_iter().next().unwrap_or(Value::Str(String::new()));
+                Some(val.as_int().map(Value::Int))
+            }
+            "to_float" if ns.is_none() => {
+                let val = args.into_iter().next().unwrap_or(Value::Str(String::new()));
+                Some(match val {
+                    Value::Float(f) => Ok(Value::Float(f)),
+                    Value::Int(n) => Ok(Value::Float(n as f64)),
+                    Value::Bool(b) => Ok(Value::Float(if b { 1.0 } else { 0.0 })),
+                    Value::Str(s) => s.parse::<f64>().map(Value::Float)
+                        .map_err(|_| format!("to_float: impossible de convertir '{}'", s)),
+                    other => Err(format!("to_float: type non supporté '{}'", other.type_name())),
+                })
+            }
+            "to_str" if ns.is_none() => {
+                let val = args.into_iter().next().unwrap_or(Value::Str(String::new()));
+                Some(Ok(Value::Str(val.to_string())))
             }
             "len" if ns.is_none() => {
                 let val = args.into_iter().next().unwrap_or(Value::Str(String::new()));
@@ -2068,5 +2084,99 @@ mod tests {
     fn test_comment_full_line() {
         let (interp, _, _) = run_capture("# full line comment\nx = 10");
         assert_eq!(interp.variables.get("x"), Some(&Value::Int(10)));
+    }
+
+    #[test]
+    fn test_for_in_array() {
+        let (interp, _, _) = run_capture("sum = 0 ; for x in [10, 20, 30] { sum = ($sum + $x) }");
+        assert_eq!(interp.variables.get("sum"), Some(&Value::Int(60)));
+    }
+
+    #[test]
+    fn test_for_in_variable() {
+        let (interp, _, _) = run_capture("arr = [1, 2, 3] ; sum = 0 ; for x in $arr { sum = ($sum + $x) }");
+        assert_eq!(interp.variables.get("sum"), Some(&Value::Int(6)));
+    }
+
+    #[test]
+    fn test_for_in_string() {
+        let (_, out) = run_with_output(r#"for c in "abc" { echo $c }"#);
+        assert_eq!(out.trim(), "a\nb\nc");
+    }
+
+    #[test]
+    fn test_for_in_map_keys() {
+        let (interp, _, _) = run_capture(r#"result = "" ; for k in {a: 1, b: 2} { result = "$result$k" }"#);
+        assert_eq!(interp.variables.get("result"), Some(&Value::Str("ab".into())));
+    }
+
+    #[test]
+    fn test_for_in_range() {
+        let (interp, _, _) = run_capture("sum = 0 ; for i in (1..3) { sum = ($sum + $i) }");
+        assert_eq!(interp.variables.get("sum"), Some(&Value::Int(6)));
+    }
+
+    #[test]
+    fn test_for_in_break() {
+        let (interp, _, _) = run_capture("sum = 0 ; for x in [1, 2, 3, 4, 5] { if ($x == 4) { break } ; sum = ($sum + $x) }");
+        assert_eq!(interp.variables.get("sum"), Some(&Value::Int(6)));
+    }
+
+    #[test]
+    fn test_compound_add() {
+        let (interp, _, _) = run_capture("x = 10 ; x += 5");
+        assert_eq!(interp.variables.get("x"), Some(&Value::Int(15)));
+    }
+
+    #[test]
+    fn test_compound_sub() {
+        let (interp, _, _) = run_capture("x = 10 ; x -= 3");
+        assert_eq!(interp.variables.get("x"), Some(&Value::Int(7)));
+    }
+
+    #[test]
+    fn test_compound_mul() {
+        let (interp, _, _) = run_capture("x = 4 ; x *= 3");
+        assert_eq!(interp.variables.get("x"), Some(&Value::Int(12)));
+    }
+
+    #[test]
+    fn test_compound_div() {
+        let (interp, _, _) = run_capture("x = 20 ; x /= 4");
+        assert_eq!(interp.variables.get("x"), Some(&Value::Int(5)));
+    }
+
+    #[test]
+    fn test_compound_mod() {
+        let (interp, _, _) = run_capture("x = 10 ; x %= 3");
+        assert_eq!(interp.variables.get("x"), Some(&Value::Int(1)));
+    }
+
+    #[test]
+    fn test_compound_in_loop() {
+        let (interp, _, _) = run_capture("sum = 0 ; for i in (1..5) { sum += $i }");
+        assert_eq!(interp.variables.get("sum"), Some(&Value::Int(15)));
+    }
+
+    #[test]
+    fn test_to_int() {
+        let (interp, _, _) = run_capture(r#"a = (to_int "42") ; b = (to_int 3.7) ; c = (to_int true)"#);
+        assert_eq!(interp.variables.get("a"), Some(&Value::Int(42)));
+        assert_eq!(interp.variables.get("b"), Some(&Value::Int(3)));
+        assert_eq!(interp.variables.get("c"), Some(&Value::Int(1)));
+    }
+
+    #[test]
+    fn test_to_float() {
+        let (interp, _, _) = run_capture(r#"a = (to_float 42) ; b = (to_float "3.14")"#);
+        assert_eq!(interp.variables.get("a"), Some(&Value::Float(42.0)));
+        assert_eq!(interp.variables.get("b"), Some(&Value::Float(3.14)));
+    }
+
+    #[test]
+    fn test_to_str() {
+        let (interp, _, _) = run_capture("a = (to_str 42) ; b = (to_str true)");
+        assert_eq!(interp.variables.get("a"), Some(&Value::Str("42".into())));
+        assert_eq!(interp.variables.get("b"), Some(&Value::Str("true".into())));
     }
 }

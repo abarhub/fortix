@@ -65,7 +65,9 @@ impl Parser {
             Token::Break => { self.advance(); Ok(Stmt::Break) }
             Token::Continue => { self.advance(); Ok(Stmt::Continue) }
             _ => {
-                if self.is_assign() {
+                if self.is_compound_assign() {
+                    self.parse_compound_assign()
+                } else if self.is_assign() {
                     self.parse_assign()
                 } else {
                     self.parse_pipeline_stmt()
@@ -76,6 +78,46 @@ impl Parser {
 
     fn is_assign(&self) -> bool {
         matches!(self.peek(), Token::Word(_)) && matches!(self.at(1), Token::Assign)
+    }
+
+    fn is_compound_assign(&self) -> bool {
+        if !matches!(self.peek(), Token::Word(_)) {
+            return false;
+        }
+        if let Token::Word(op) = self.at(1) {
+            matches!(op.as_str(), "+" | "-" | "*" | "/" | "%") && matches!(self.at(2), Token::Assign)
+        } else {
+            false
+        }
+    }
+
+    fn parse_compound_assign(&mut self) -> Result<Stmt, String> {
+        let name = match self.advance() {
+            Token::Word(n) => n,
+            t => return Err(format!("nom de variable attendu, obtenu {:?}", t)),
+        };
+        let op_str = match self.advance() {
+            Token::Word(op) => op,
+            t => return Err(format!("opérateur attendu, obtenu {:?}", t)),
+        };
+        self.expect(&Token::Assign)?;
+        let value = self.parse_value()?;
+        let bin_op = match op_str.as_str() {
+            "+" => BinOp::Add,
+            "-" => BinOp::Sub,
+            "*" => BinOp::Mul,
+            "/" => BinOp::Div,
+            "%" => BinOp::Mod,
+            _ => return Err(format!("opérateur composé inconnu: {}", op_str)),
+        };
+        Ok(Stmt::Assign {
+            name: name.clone(),
+            value: Expr::BinOp {
+                left: Box::new(Expr::Var(name)),
+                op: bin_op,
+                right: Box::new(value),
+            },
+        })
     }
 
     fn parse_assign(&mut self) -> Result<Stmt, String> {
@@ -219,19 +261,9 @@ impl Parser {
             t => return Err(format!("nom de variable attendu après 'for', obtenu {:?}", t)),
         };
         self.expect(&Token::In)?;
-        self.expect(&Token::LParen)?;
-        let range = self.parse_expr()?;
-        self.expect(&Token::RParen)?;
+        let iter = self.parse_value()?;
         let body = self.parse_block()?;
-        match range {
-            Expr::Range { from, to } => Ok(Stmt::For {
-                var,
-                from: *from,
-                to: *to,
-                body,
-            }),
-            _ => Err("intervalle (from..to) attendu dans 'for'".to_string()),
-        }
+        Ok(Stmt::For { var, iter, body })
     }
 
     fn parse_while(&mut self) -> Result<Stmt, String> {
@@ -847,11 +879,10 @@ mod tests {
         let stmts = parse("for i in (1..10) { echo $i }");
         match &stmts[0] {
             Stmt::For {
-                var, from, to, body,
+                var, iter, body,
             } => {
                 assert_eq!(var, "i");
-                assert!(matches!(from, Expr::Int(1)));
-                assert!(matches!(to, Expr::Int(10)));
+                assert!(matches!(iter, Expr::Range { .. }));
                 assert_eq!(body.len(), 1);
             }
             _ => panic!("expected for"),

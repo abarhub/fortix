@@ -23,6 +23,19 @@ result = ($x + 10)
 
 Accès avec `$` : `$name`, `$x`. L'interpolation fonctionne dans les chaînes à guillemets doubles : `"bonjour $name"`.
 
+### Opérateurs composés
+
+```sh
+x = 10
+x += 5    # x = 15
+x -= 3    # x = 12
+x *= 2    # x = 24
+x /= 4    # x = 6
+x %= 4    # x = 2
+```
+
+Fonctionne aussi en boucle : `for i in (1..5) { sum += $i }`
+
 ## Tableaux
 
 ```sh
@@ -128,11 +141,28 @@ if ($x > 0) {
 
 ### for
 
-Itération sur un range :
+Itération sur un range, un tableau, une chaîne ou les clés d'une map :
 
 ```sh
 for i in (1..10) {
     echo $i
+}
+
+for x in [10, 20, 30] {
+    echo $x
+}
+
+arr = [1, 2, 3]
+for x in $arr {
+    echo $x
+}
+
+for c in "hello" {
+    echo $c           # h, e, l, l, o
+}
+
+for k in {a: 1, b: 2} {
+    echo $k           # a, b (clés)
 }
 ```
 
@@ -342,7 +372,7 @@ Namespaces disponibles :
 - `math:` — fonctions mathématiques (floor, ceil, round, sqrt, min, max, sort, etc.)
 - `map:` — opérations sur les maps (keys, values, has_key)
 
-Fonctions sans namespace : `len`, `typeof`, `push`, `pop`, `set`, `remove`.
+Fonctions sans namespace : `len`, `typeof`, `to_int`, `to_float`, `to_str`, `push`, `pop`, `set`, `remove`.
 
 ### typeof
 
@@ -355,6 +385,18 @@ Retourne le nom du type d'une valeur sous forme de chaîne.
 (typeof {a: 1})     # "map"
 (typeof true)       # "booléen"
 (typeof 3.14)       # "décimal"
+```
+
+### Conversions de type
+
+```sh
+(to_int "42")       # 42
+(to_int 3.7)        # 3
+(to_int true)       # 1
+(to_float 42)       # 42.0
+(to_float "3.14")   # 3.14
+(to_str 42)         # "42"
+(to_str true)       # "true"
 ```
 
 ## Fonctions intégrées
@@ -643,7 +685,8 @@ break        = 'break'
 continue     = 'continue'
 commentaire  = '#' .*
 if           = 'if' condition bloc ('else' (if | bloc))?
-for          = 'for' IDENT 'in' range bloc
+for          = 'for' IDENT 'in' valeur bloc
+assignation  = MOT '=' valeur | MOT ('+' | '-' | '*' | '/' | '%') '=' valeur
 while        = 'while' condition bloc
 bloc         = '{' instruction* '}'
 NOM          = IDENT | IDENT ':' IDENT    # namespaced

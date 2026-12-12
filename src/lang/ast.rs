@@ -14,8 +14,7 @@ pub enum Stmt {
     },
     For {
         var: String,
-        from: Expr,
-        to: Expr,
+        iter: Expr,
         body: Block,
     },
     While {
