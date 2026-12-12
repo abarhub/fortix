@@ -278,9 +278,42 @@ echo "ajout" >> /fichier.txt
 | `rm fichier` | Supprime un fichier |
 | `exit` | Quitte le shell |
 
-## Fonctions intégrées (chaînes, flux et maps)
+## Namespaces
 
-Toutes ces fonctions sont utilisables en commande (`upper "hello"`) et en expression (`(upper "hello")`).
+Les fonctions intégrées sont organisées en namespaces : `str:`, `math:`, `map:`. Le préfixe est optionnel tant qu'il n'y a pas de conflit avec une fonction utilisateur.
+
+```sh
+upper "hello"           # ok, pas de conflit
+str:upper "hello"       # équivalent, avec namespace explicite
+
+fn upper(s) { return "custom" }
+upper "hello"           # appelle la fonction utilisateur
+str:upper "hello"       # appelle toujours le builtin
+```
+
+Namespaces disponibles :
+- `str:` — opérations sur les chaînes (upper, lower, trim, contains, split, join, etc.)
+- `math:` — fonctions mathématiques (floor, ceil, round, sqrt, min, max, sort, etc.)
+- `map:` — opérations sur les maps (keys, values, has_key)
+
+Fonctions sans namespace : `len`, `typeof`, `push`, `pop`, `set`, `remove`.
+
+### typeof
+
+Retourne le nom du type d'une valeur sous forme de chaîne.
+
+```sh
+(typeof 42)         # "entier"
+(typeof "hello")    # "chaîne"
+(typeof [1, 2])     # "flux"
+(typeof {a: 1})     # "map"
+(typeof true)       # "booléen"
+(typeof 3.14)       # "décimal"
+```
+
+## Fonctions intégrées
+
+Toutes ces fonctions sont utilisables en commande (`upper "hello"`) et en expression (`(upper "hello")`). Le préfixe de namespace est optionnel (voir section Namespaces ci-dessus).
 
 ### len
 
@@ -291,6 +324,8 @@ Retourne la longueur d'une chaîne, le nombre d'éléments d'un tableau/flux, ou
 (len [1, 2, 3])     # 3
 (len {a: 1, b: 2})  # 2
 ```
+
+#### Fonctions de chaînes (`str:`)
 
 ### trim
 
@@ -324,17 +359,17 @@ Teste si une chaîne contient une sous-chaîne. Retourne un booléen.
 (contains "hello world" "world")  # true
 ```
 
-### starts_with
+### starts_with *(stdlib)*
 
-Teste si une chaîne commence par un préfixe.
+Teste si une chaîne commence par un préfixe. Implémentée en script.
 
 ```sh
 (starts_with "hello" "hel")  # true
 ```
 
-### ends_with
+### ends_with *(stdlib)*
 
-Teste si une chaîne se termine par un suffixe.
+Teste si une chaîne se termine par un suffixe. Implémentée en script.
 
 ```sh
 (ends_with "hello" "llo")  # true
@@ -373,6 +408,8 @@ Joint les éléments d'un flux avec un délimiteur. Retourne une chaîne.
 ```sh
 (join (split "a,b,c" ",") "-")  # "a-b-c"
 ```
+
+#### Fonctions de maps (`map:`)
 
 ### keys
 
@@ -465,11 +502,11 @@ m = {a: 1, b: 2}
 remove $m "b"       # m vaut {a: 1}
 ```
 
-## Fonctions mathématiques
+## Fonctions mathématiques (`math:`)
 
-### abs
+### abs *(stdlib)*
 
-Retourne la valeur absolue.
+Retourne la valeur absolue. Implémentée en script.
 
 ```sh
 (abs -5)            # 5
@@ -558,4 +595,15 @@ if           = 'if' condition bloc ('else' (if | bloc))?
 for          = 'for' IDENT 'in' range bloc
 while        = 'while' condition bloc
 bloc         = '{' instruction* '}'
+NOM          = IDENT | IDENT ':' IDENT    # namespaced
 ```
+
+## Bibliothèque standard (stdlib)
+
+Certaines fonctions sont implémentées en script pocshell et embarquées dans l'exécutable. Elles sont chargées automatiquement au démarrage et accessibles par leur nom court ou namespacé.
+
+Fichiers sources :
+- `src/stdlib/math.psh` : `abs`
+- `src/stdlib/str.psh` : `starts_with`, `ends_with`
+
+Les fonctions stdlib peuvent être masquées par des fonctions utilisateur de même nom. Dans ce cas, la version namespacée (`math:abs`, `str:starts_with`) reste accessible.

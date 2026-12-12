@@ -1,0 +1,7 @@
+fn starts_with(s prefix) {
+    return ((substr $s 0 (len $prefix)) == $prefix)
+}
+
+fn ends_with(s suffix) {
+    return ((substr $s ((len $s) - (len $suffix))) == $suffix)
+}

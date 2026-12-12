@@ -670,7 +670,8 @@ impl Parser {
                         Token::Int(_) | Token::Float(_) | Token::Str(_)
                         | Token::InterpStr(_) | Token::Var(_) | Token::True
                         | Token::False | Token::LParen | Token::Ident(_)
-                        | Token::Minus | Token::Not | Token::LBracket => {
+                        | Token::Minus | Token::Not | Token::LBracket
+                        | Token::LBrace => {
                             args.push(self.parse_unary()?);
                         }
                         _ => break,

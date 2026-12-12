@@ -230,6 +230,14 @@ impl Lexer {
         {
             self.advance();
         }
+        if self.ch() == ':' && self.peek_ch().is_alphanumeric() {
+            self.advance(); // consume ':'
+            while self.pos < self.input.len()
+                && (self.ch().is_alphanumeric() || self.ch() == '_')
+            {
+                self.advance();
+            }
+        }
         let word: String = self.input[start..self.pos].iter().collect();
         Ok(Self::keyword_or(&word, |w| Token::Ident(w)))
     }
@@ -240,6 +248,12 @@ impl Lexer {
         let start = self.pos;
         while self.pos < self.input.len() && !Self::is_break_char(self.ch()) {
             self.advance();
+        }
+        if self.ch() == ':' && self.peek_ch().is_alphanumeric() {
+            self.advance(); // consume ':'
+            while self.pos < self.input.len() && !Self::is_break_char(self.ch()) {
+                self.advance();
+            }
         }
         if self.pos == start {
             let c = self.advance();

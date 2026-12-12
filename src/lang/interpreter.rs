@@ -58,9 +58,12 @@ pub struct Interpreter {
     captured_output: String,
 }
 
+const STDLIB_MATH: &str = include_str!("../stdlib/math.psh");
+const STDLIB_STR: &str = include_str!("../stdlib/str.psh");
+
 impl Interpreter {
     pub fn new() -> Self {
-        Interpreter {
+        let mut interp = Interpreter {
             variables: HashMap::new(),
             functions: HashMap::new(),
             should_exit: false,
@@ -68,6 +71,34 @@ impl Interpreter {
             return_value: None,
             capturing: false,
             captured_output: String::new(),
+        };
+        interp.load_stdlib();
+        interp
+    }
+
+    fn load_stdlib(&mut self) {
+        self.load_stdlib_module("math", STDLIB_MATH);
+        self.load_stdlib_module("str", STDLIB_STR);
+    }
+
+    fn load_stdlib_module(&mut self, namespace: &str, source: &str) {
+        use super::lexer::Lexer;
+        use super::parser::Parser;
+
+        let tokens = match Lexer::new(source).tokenize() {
+            Ok(t) => t,
+            Err(e) => { eprintln!("stdlib {}: erreur de lexer: {}", namespace, e); return; }
+        };
+        let stmts = match Parser::new(tokens).parse_program() {
+            Ok(s) => s,
+            Err(e) => { eprintln!("stdlib {}: erreur de parser: {}", namespace, e); return; }
+        };
+        for stmt in &stmts {
+            if let Stmt::FnDef { name, params, body } = stmt {
+                let namespaced = format!("{}:{}", namespace, name);
+                let fndef = FnDef { params: params.clone(), body: body.clone() };
+                self.functions.insert(namespaced, fndef);
+            }
         }
     }
 
@@ -499,6 +530,18 @@ impl Interpreter {
             _ => {}
         }
 
+        // user functions take priority (only when no namespace)
+        if !cmd.name.contains(':') && self.functions.contains_key(&cmd.name) {
+            let (output, ret) = self.call_fn(&cmd.name, arg_values, fs, cwd, disk_path, password);
+            return if !output.is_empty() {
+                output
+            } else if let Some(val) = ret {
+                format!("{}\n", val)
+            } else {
+                String::new()
+            };
+        }
+
         if let Some(result) = Self::call_builtin(&cmd.name, arg_values.clone()) {
             return match result {
                 Ok(val) => format!("{}\n", val),
@@ -506,6 +549,7 @@ impl Interpreter {
             };
         }
 
+        // namespaced functions (stdlib or user-defined with namespace)
         if self.functions.contains_key(&cmd.name) {
             let (output, ret) = self.call_fn(&cmd.name, arg_values, fs, cwd, disk_path, password);
             return if !output.is_empty() {
@@ -515,6 +559,20 @@ impl Interpreter {
             } else {
                 String::new()
             };
+        }
+
+        // stdlib fallback by short name (e.g. "abs" → "math:abs")
+        if !cmd.name.contains(':') {
+            if let Some(full_name) = self.find_stdlib_fn(&cmd.name) {
+                let (output, ret) = self.call_fn(&full_name, arg_values, fs, cwd, disk_path, password);
+                return if !output.is_empty() {
+                    output
+                } else if let Some(val) = ret {
+                    format!("{}\n", val)
+                } else {
+                    String::new()
+                };
+            }
         }
 
         match cmd.name.as_str() {
@@ -739,17 +797,39 @@ impl Interpreter {
                 for a in args {
                     arg_values.push(self.eval_expr(a, fs, cwd, disk_path, password)?);
                 }
+                // user function priority (no namespace)
+                if !name.contains(':') && self.functions.contains_key(name) {
+                    let (output, ret) = self.call_fn(name, arg_values, fs, cwd, disk_path, password);
+                    return match ret {
+                        Some(val) => Ok(val),
+                        None if !output.is_empty() => Ok(Value::Str(output.trim_end_matches('\n').to_string())),
+                        None => Ok(Value::Str(String::new())),
+                    };
+                }
                 if let Some(result) = Self::call_builtin(name, arg_values.clone()) {
                     return result;
                 }
-                let (output, ret) = self.call_fn(name, arg_values, fs, cwd, disk_path, password);
-                match ret {
-                    Some(val) => Ok(val),
-                    None if !output.is_empty() => {
-                        Ok(Value::Str(output.trim_end_matches('\n').to_string()))
-                    }
-                    None => Ok(Value::Str(String::new())),
+                // namespaced functions (stdlib)
+                if self.functions.contains_key(name) {
+                    let (output, ret) = self.call_fn(name, arg_values, fs, cwd, disk_path, password);
+                    return match ret {
+                        Some(val) => Ok(val),
+                        None if !output.is_empty() => Ok(Value::Str(output.trim_end_matches('\n').to_string())),
+                        None => Ok(Value::Str(String::new())),
+                    };
                 }
+                // stdlib fallback by short name
+                if !name.contains(':') {
+                    if let Some(full_name) = self.find_stdlib_fn(name) {
+                        let (output, ret) = self.call_fn(&full_name, arg_values, fs, cwd, disk_path, password);
+                        return match ret {
+                            Some(val) => Ok(val),
+                            None if !output.is_empty() => Ok(Value::Str(output.trim_end_matches('\n').to_string())),
+                            None => Ok(Value::Str(String::new())),
+                        };
+                    }
+                }
+                Err(format!("{}: fonction introuvable", name))
             }
             Expr::Array(elements) => {
                 let mut values = Vec::new();
@@ -792,11 +872,42 @@ impl Interpreter {
         }
     }
 
-    // --- built-in string functions ---
+    fn find_stdlib_fn(&self, short_name: &str) -> Option<String> {
+        for key in self.functions.keys() {
+            if let Some((_ns, name)) = key.split_once(':') {
+                if name == short_name {
+                    return Some(key.clone());
+                }
+            }
+        }
+        None
+    }
+
+    // --- built-in functions ---
+
+    fn builtin_ns(name: &str) -> (Option<&str>, &str) {
+        if let Some((ns, short)) = name.split_once(':') {
+            (Some(ns), short)
+        } else {
+            (None, name)
+        }
+    }
 
     fn call_builtin(name: &str, args: Vec<Value>) -> Option<Result<Value, String>> {
-        match name {
-            "len" => {
+        let (ns, short) = Self::builtin_ns(name);
+
+        macro_rules! ns_match {
+            ($expected_ns:expr) => {
+                ns.is_none() || ns == Some($expected_ns)
+            };
+        }
+
+        match short {
+            "typeof" if ns.is_none() => {
+                let val = args.into_iter().next().unwrap_or(Value::Str(String::new()));
+                Some(Ok(Value::Str(val.type_name().to_string())))
+            }
+            "len" if ns.is_none() => {
                 let val = args.into_iter().next().unwrap_or(Value::Str(String::new()));
                 Some(match val {
                     Value::Str(s) => Ok(Value::Int(s.len() as i64)),
@@ -805,7 +916,7 @@ impl Interpreter {
                     other => Err(format!("len: type non supporté '{}'", other.type_name())),
                 })
             }
-            "keys" => {
+            "keys" if ns_match!("map") => {
                 let val = args.into_iter().next().unwrap_or(Value::Str(String::new()));
                 Some(match val {
                     Value::Map(entries) => {
@@ -815,7 +926,7 @@ impl Interpreter {
                     other => Err(format!("keys: type '{}' n'est pas une map", other.type_name())),
                 })
             }
-            "values" => {
+            "values" if ns_match!("map") => {
                 let val = args.into_iter().next().unwrap_or(Value::Str(String::new()));
                 Some(match val {
                     Value::Map(entries) => {
@@ -825,7 +936,7 @@ impl Interpreter {
                     other => Err(format!("values: type '{}' n'est pas une map", other.type_name())),
                 })
             }
-            "has_key" => {
+            "has_key" if ns_match!("map") => {
                 let mut it = args.into_iter();
                 let map_val = it.next().unwrap_or(Value::Str(String::new()));
                 let key = it.next().unwrap_or(Value::Str(String::new())).to_string();
@@ -836,44 +947,32 @@ impl Interpreter {
                     other => Err(format!("has_key: type '{}' n'est pas une map", other.type_name())),
                 })
             }
-            "trim" => {
+            "trim" if ns_match!("str") => {
                 let s = args.into_iter().next().unwrap_or(Value::Str(String::new())).to_string();
                 Some(Ok(Value::Str(s.trim().to_string())))
             }
-            "upper" => {
+            "upper" if ns_match!("str") => {
                 let s = args.into_iter().next().unwrap_or(Value::Str(String::new())).to_string();
                 Some(Ok(Value::Str(s.to_uppercase())))
             }
-            "lower" => {
+            "lower" if ns_match!("str") => {
                 let s = args.into_iter().next().unwrap_or(Value::Str(String::new())).to_string();
                 Some(Ok(Value::Str(s.to_lowercase())))
             }
-            "contains" => {
+            "contains" if ns_match!("str") => {
                 let mut it = args.into_iter();
                 let haystack = it.next().unwrap_or(Value::Str(String::new())).to_string();
                 let needle = it.next().unwrap_or(Value::Str(String::new())).to_string();
                 Some(Ok(Value::Bool(haystack.contains(&needle))))
             }
-            "starts_with" => {
-                let mut it = args.into_iter();
-                let s = it.next().unwrap_or(Value::Str(String::new())).to_string();
-                let prefix = it.next().unwrap_or(Value::Str(String::new())).to_string();
-                Some(Ok(Value::Bool(s.starts_with(&prefix))))
-            }
-            "ends_with" => {
-                let mut it = args.into_iter();
-                let s = it.next().unwrap_or(Value::Str(String::new())).to_string();
-                let suffix = it.next().unwrap_or(Value::Str(String::new())).to_string();
-                Some(Ok(Value::Bool(s.ends_with(&suffix))))
-            }
-            "replace" => {
+            "replace" if ns_match!("str") => {
                 let mut it = args.into_iter();
                 let s = it.next().unwrap_or(Value::Str(String::new())).to_string();
                 let old = it.next().unwrap_or(Value::Str(String::new())).to_string();
                 let new = it.next().unwrap_or(Value::Str(String::new())).to_string();
                 Some(Ok(Value::Str(s.replace(&old, &new))))
             }
-            "substr" => {
+            "substr" if ns_match!("str") => {
                 let mut it = args.into_iter();
                 let s = it.next().unwrap_or(Value::Str(String::new())).to_string();
                 let start = it.next().unwrap_or(Value::Int(0));
@@ -889,14 +988,14 @@ impl Interpreter {
                 };
                 Some(Ok(Value::Str(result)))
             }
-            "split" => {
+            "split" if ns_match!("str") => {
                 let mut it = args.into_iter();
                 let s = it.next().unwrap_or(Value::Str(String::new())).to_string();
                 let delim = it.next().unwrap_or(Value::Str(" ".to_string())).to_string();
                 let parts: Vec<Value> = s.split(&delim).map(|p| Value::Str(p.to_string())).collect();
                 Some(Ok(Value::Stream(parts)))
             }
-            "join" => {
+            "join" if ns_match!("str") => {
                 let mut it = args.into_iter();
                 let stream = it.next().unwrap_or(Value::Str(String::new()));
                 let delim = it.next().unwrap_or(Value::Str(" ".to_string())).to_string();
@@ -908,15 +1007,7 @@ impl Interpreter {
                     other => Ok(Value::Str(other.to_string())),
                 })
             }
-            "abs" => {
-                let val = args.into_iter().next().unwrap_or(Value::Int(0));
-                Some(match val {
-                    Value::Int(n) => Ok(Value::Int(n.abs())),
-                    Value::Float(f) => Ok(Value::Float(f.abs())),
-                    other => Err(format!("abs: type non supporté '{}'", other.type_name())),
-                })
-            }
-            "min" => {
+            "min" if ns_match!("math") => {
                 let mut it = args.into_iter();
                 let a = it.next().unwrap_or(Value::Int(0));
                 let b = it.next();
@@ -943,7 +1034,7 @@ impl Interpreter {
                     }
                 })
             }
-            "max" => {
+            "max" if ns_match!("math") => {
                 let mut it = args.into_iter();
                 let a = it.next().unwrap_or(Value::Int(0));
                 let b = it.next();
@@ -970,7 +1061,7 @@ impl Interpreter {
                     }
                 })
             }
-            "floor" => {
+            "floor" if ns_match!("math") => {
                 let val = args.into_iter().next().unwrap_or(Value::Int(0));
                 Some(match val {
                     Value::Float(f) => Ok(Value::Int(f.floor() as i64)),
@@ -978,7 +1069,7 @@ impl Interpreter {
                     other => Err(format!("floor: type non supporté '{}'", other.type_name())),
                 })
             }
-            "ceil" => {
+            "ceil" if ns_match!("math") => {
                 let val = args.into_iter().next().unwrap_or(Value::Int(0));
                 Some(match val {
                     Value::Float(f) => Ok(Value::Int(f.ceil() as i64)),
@@ -986,7 +1077,7 @@ impl Interpreter {
                     other => Err(format!("ceil: type non supporté '{}'", other.type_name())),
                 })
             }
-            "round" => {
+            "round" if ns_match!("math") => {
                 let val = args.into_iter().next().unwrap_or(Value::Int(0));
                 Some(match val {
                     Value::Float(f) => Ok(Value::Int(f.round() as i64)),
@@ -994,7 +1085,7 @@ impl Interpreter {
                     other => Err(format!("round: type non supporté '{}'", other.type_name())),
                 })
             }
-            "sqrt" => {
+            "sqrt" if ns_match!("math") => {
                 let val = args.into_iter().next().unwrap_or(Value::Int(0));
                 Some(match val {
                     Value::Float(f) => Ok(Value::Float(f.sqrt())),
@@ -1002,7 +1093,7 @@ impl Interpreter {
                     other => Err(format!("sqrt: type non supporté '{}'", other.type_name())),
                 })
             }
-            "sort" => {
+            "sort" if ns_match!("math") => {
                 let val = args.into_iter().next().unwrap_or(Value::Stream(vec![]));
                 Some(match val {
                     Value::Stream(mut v) => {
@@ -1012,7 +1103,7 @@ impl Interpreter {
                     other => Err(format!("sort: type non supporté '{}'", other.type_name())),
                 })
             }
-            "reverse" => {
+            "reverse" if ns_match!("math") => {
                 let val = args.into_iter().next().unwrap_or(Value::Stream(vec![]));
                 Some(match val {
                     Value::Stream(mut v) => {
@@ -1727,5 +1818,86 @@ mod tests {
             }
             other => panic!("expected stream, got {:?}", other),
         }
+    }
+
+    // --- namespacing and stdlib ---
+
+    #[test]
+    fn test_typeof() {
+        let (interp, _, _) = run_capture(r#"a = (typeof 42) ; b = (typeof "hello") ; c = (typeof [1,2]) ; d = (typeof true)"#);
+        assert_eq!(interp.variables.get("a"), Some(&Value::Str("entier".into())));
+        assert_eq!(interp.variables.get("b"), Some(&Value::Str("chaîne".into())));
+        assert_eq!(interp.variables.get("c"), Some(&Value::Str("flux".into())));
+        assert_eq!(interp.variables.get("d"), Some(&Value::Str("booléen".into())));
+    }
+
+    #[test]
+    fn test_typeof_map() {
+        let (interp, _, _) = run_capture(r#"t = (typeof {a: 1})"#);
+        assert_eq!(interp.variables.get("t"), Some(&Value::Str("map".into())));
+    }
+
+    #[test]
+    fn test_namespace_str_upper() {
+        let (interp, _, _) = run_capture(r#"r = (str:upper "hello")"#);
+        assert_eq!(interp.variables.get("r"), Some(&Value::Str("HELLO".into())));
+    }
+
+    #[test]
+    fn test_namespace_math_sqrt() {
+        let (interp, _, _) = run_capture("r = (math:sqrt 16)");
+        assert_eq!(interp.variables.get("r"), Some(&Value::Float(4.0)));
+    }
+
+    #[test]
+    fn test_namespace_map_keys() {
+        let (interp, _, _) = run_capture(r#"m = {a: 1, b: 2} ; k = (map:keys $m)"#);
+        match interp.variables.get("k") {
+            Some(Value::Stream(v)) => {
+                assert_eq!(v.len(), 2);
+                assert_eq!(v[0], Value::Str("a".into()));
+            }
+            other => panic!("expected stream, got {:?}", other),
+        }
+    }
+
+    #[test]
+    fn test_user_fn_shadows_builtin() {
+        let (interp, _, _) = run_capture(r#"fn upper(s) { return "custom" } ; r = (upper "hello") ; r2 = (str:upper "hello")"#);
+        assert_eq!(interp.variables.get("r"), Some(&Value::Str("custom".into())));
+        assert_eq!(interp.variables.get("r2"), Some(&Value::Str("HELLO".into())));
+    }
+
+    #[test]
+    fn test_stdlib_abs() {
+        let (interp, _, _) = run_capture("a = (abs -5) ; b = (math:abs -3)");
+        assert_eq!(interp.variables.get("a"), Some(&Value::Int(5)));
+        assert_eq!(interp.variables.get("b"), Some(&Value::Int(3)));
+    }
+
+    #[test]
+    fn test_stdlib_starts_with() {
+        let (interp, _, _) = run_capture(r#"a = (starts_with "hello" "hel") ; b = (str:starts_with "hello" "xyz")"#);
+        assert_eq!(interp.variables.get("a"), Some(&Value::Bool(true)));
+        assert_eq!(interp.variables.get("b"), Some(&Value::Bool(false)));
+    }
+
+    #[test]
+    fn test_stdlib_ends_with() {
+        let (interp, _, _) = run_capture(r#"a = (ends_with "hello" "llo") ; b = (str:ends_with "hello" "xyz")"#);
+        assert_eq!(interp.variables.get("a"), Some(&Value::Bool(true)));
+        assert_eq!(interp.variables.get("b"), Some(&Value::Bool(false)));
+    }
+
+    #[test]
+    fn test_namespace_command_mode() {
+        let (_, out) = run_with_output(r#"str:upper "hello""#);
+        assert_eq!(out.trim(), "HELLO");
+    }
+
+    #[test]
+    fn test_stdlib_abs_command() {
+        let (_, out) = run_with_output("math:abs -5");
+        assert_eq!(out.trim(), "5");
     }
 }
