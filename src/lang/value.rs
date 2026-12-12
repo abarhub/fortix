@@ -1,5 +1,5 @@
 use std::fmt;
-use super::ast::Block;
+use super::ast::{Block, Param};
 
 #[derive(Debug, Clone)]
 pub enum Value {
@@ -10,7 +10,7 @@ pub enum Value {
     Stream(Vec<Value>),
     Map(Vec<(String, Value)>),
     Fn {
-        params: Vec<String>,
+        params: Vec<Param>,
         body: Block,
     },
 }
@@ -48,7 +48,10 @@ impl fmt::Display for Value {
                     .collect();
                 write!(f, "{{{}}}", items.join(", "))
             }
-            Value::Fn { params, .. } => write!(f, "<fn({})>", params.join(" ")),
+            Value::Fn { params, .. } => {
+                let names: Vec<&str> = params.iter().map(|(n, _)| n.as_str()).collect();
+                write!(f, "<fn({})>", names.join(" "))
+            }
         }
     }
 }

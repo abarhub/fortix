@@ -101,7 +101,7 @@ impl Parser {
             t => return Err(format!("opérateur attendu, obtenu {:?}", t)),
         };
         self.expect(&Token::Assign)?;
-        let value = self.parse_value()?;
+        let value = self.parse_value_with_index()?;
         let bin_op = match op_str.as_str() {
             "+" => BinOp::Add,
             "-" => BinOp::Sub,
@@ -126,8 +126,22 @@ impl Parser {
             t => return Err(format!("nom de variable attendu, obtenu {:?}", t)),
         };
         self.expect(&Token::Assign)?;
-        let value = self.parse_value()?;
+        let value = self.parse_value_with_index()?;
         Ok(Stmt::Assign { name, value })
+    }
+
+    fn parse_value_with_index(&mut self) -> Result<Expr, String> {
+        let mut expr = self.parse_value()?;
+        while *self.peek() == Token::LBracket {
+            self.advance();
+            let index = self.parse_expr()?;
+            self.expect(&Token::RBracket)?;
+            expr = Expr::Index {
+                expr: Box::new(expr),
+                index: Box::new(index),
+            };
+        }
+        Ok(expr)
     }
 
     fn parse_value(&mut self) -> Result<Expr, String> {
@@ -206,16 +220,7 @@ impl Parser {
             }
             Token::Fn => {
                 self.advance(); // consume 'fn'
-                self.expect(&Token::LParen)?;
-                let mut params = Vec::new();
-                while *self.peek() != Token::RParen {
-                    match self.advance() {
-                        Token::Ident(p) | Token::Word(p) => params.push(p),
-                        Token::Eof => return Err("')' attendu dans la liste des paramètres".to_string()),
-                        t => return Err(format!("nom de paramètre attendu, obtenu {:?}", t)),
-                    }
-                }
-                self.expect(&Token::RParen)?;
+                let params = self.parse_params()?;
                 let body = self.parse_block()?;
                 Ok(Expr::Closure { params, body })
             }
@@ -275,22 +280,39 @@ impl Parser {
         Ok(Stmt::While { cond, body })
     }
 
+    fn parse_params(&mut self) -> Result<Vec<(String, Option<Expr>)>, String> {
+        self.expect(&Token::LParen)?;
+        let mut params = Vec::new();
+        let mut had_default = false;
+        while *self.peek() != Token::RParen {
+            let name = match self.advance() {
+                Token::Ident(p) | Token::Word(p) => p,
+                Token::Eof => return Err("')' attendu dans la liste des paramètres".to_string()),
+                t => return Err(format!("nom de paramètre attendu, obtenu {:?}", t)),
+            };
+            let default = if *self.peek() == Token::Assign {
+                self.advance();
+                had_default = true;
+                Some(self.parse_value()?)
+            } else {
+                if had_default {
+                    return Err(format!("le paramètre '{}' doit avoir une valeur par défaut (après un paramètre optionnel)", name));
+                }
+                None
+            };
+            params.push((name, default));
+        }
+        self.expect(&Token::RParen)?;
+        Ok(params)
+    }
+
     fn parse_fn_def(&mut self) -> Result<Stmt, String> {
         self.advance(); // consume 'fn'
         let name = match self.advance() {
             Token::Word(w) | Token::Ident(w) => w,
             t => return Err(format!("nom de fonction attendu après 'fn', obtenu {:?}", t)),
         };
-        self.expect(&Token::LParen)?;
-        let mut params = Vec::new();
-        while *self.peek() != Token::RParen {
-            match self.advance() {
-                Token::Ident(p) | Token::Word(p) => params.push(p),
-                Token::Eof => return Err("')' attendu dans la liste des paramètres".to_string()),
-                t => return Err(format!("nom de paramètre attendu, obtenu {:?}", t)),
-            }
-        }
-        self.expect(&Token::RParen)?;
+        let params = self.parse_params()?;
         let body = self.parse_block()?;
         Ok(Stmt::FnDef { name, params, body })
     }
@@ -301,16 +323,7 @@ impl Parser {
             Token::Word(w) | Token::Ident(w) => w,
             t => return Err(format!("nom de fonction attendu après 'native', obtenu {:?}", t)),
         };
-        self.expect(&Token::LParen)?;
-        let mut params = Vec::new();
-        while *self.peek() != Token::RParen {
-            match self.advance() {
-                Token::Ident(p) | Token::Word(p) => params.push(p),
-                Token::Eof => return Err("')' attendu dans la liste des paramètres".to_string()),
-                t => return Err(format!("nom de paramètre attendu, obtenu {:?}", t)),
-            }
-        }
-        self.expect(&Token::RParen)?;
+        let params = self.parse_params()?;
         Ok(Stmt::NativeDef { name, params })
     }
 
@@ -736,16 +749,7 @@ impl Parser {
             }
             Token::Fn => {
                 self.advance(); // consume 'fn'
-                self.expect(&Token::LParen)?;
-                let mut params = Vec::new();
-                while *self.peek() != Token::RParen {
-                    match self.advance() {
-                        Token::Ident(p) | Token::Word(p) => params.push(p),
-                        Token::Eof => return Err("')' attendu dans la liste des paramètres".to_string()),
-                        t => return Err(format!("nom de paramètre attendu, obtenu {:?}", t)),
-                    }
-                }
-                self.expect(&Token::RParen)?;
+                let params = self.parse_params()?;
                 let body = self.parse_block()?;
                 Ok(Expr::Closure { params, body })
             }

@@ -44,7 +44,7 @@ impl PipeData {
 
 #[derive(Debug, Clone)]
 struct FnDef {
-    params: Vec<String>,
+    params: Vec<Param>,
     body: Block,
 }
 
@@ -63,6 +63,7 @@ pub struct Interpreter {
 const STDLIB_MATH: &str = include_str!("../stdlib/math.psh");
 const STDLIB_STR: &str = include_str!("../stdlib/str.psh");
 const STDLIB_MAP: &str = include_str!("../stdlib/map.psh");
+const STDLIB_LIST: &str = include_str!("../stdlib/list.psh");
 
 impl Interpreter {
     pub fn new() -> Self {
@@ -85,6 +86,7 @@ impl Interpreter {
         self.load_stdlib_module("math", STDLIB_MATH);
         self.load_stdlib_module("str", STDLIB_STR);
         self.load_stdlib_module("map", STDLIB_MAP);
+        self.load_stdlib_module("list", STDLIB_LIST);
     }
 
     fn load_stdlib_module(&mut self, namespace: &str, source: &str) {
@@ -740,11 +742,20 @@ impl Interpreter {
         let saved: Vec<(String, Option<Value>)> = func
             .params
             .iter()
-            .map(|p| (p.clone(), self.variables.get(p).cloned()))
+            .map(|(p, _)| (p.clone(), self.variables.get(p).cloned()))
             .collect();
 
-        for (i, param) in func.params.iter().enumerate() {
-            let val = args.get(i).cloned().unwrap_or(Value::Str(String::new()));
+        for (i, (param, default)) in func.params.iter().enumerate() {
+            let val = if let Some(v) = args.get(i) {
+                v.clone()
+            } else if let Some(def_expr) = default {
+                match self.eval_expr(def_expr, fs, cwd, disk_path, password) {
+                    Ok(v) => v,
+                    Err(e) => { eprintln!("erreur valeur par défaut: {}", e); Value::Str(String::new()) }
+                }
+            } else {
+                Value::Str(String::new())
+            };
             self.variables.insert(param.clone(), val);
         }
 
@@ -765,7 +776,7 @@ impl Interpreter {
 
     fn call_closure(
         &mut self,
-        params: &[String],
+        params: &[Param],
         body: &Block,
         args: Vec<Value>,
         fs: &mut Filesystem,
@@ -775,11 +786,17 @@ impl Interpreter {
     ) -> Result<Value, String> {
         let saved: Vec<(String, Option<Value>)> = params
             .iter()
-            .map(|p| (p.clone(), self.variables.get(p).cloned()))
+            .map(|(p, _)| (p.clone(), self.variables.get(p).cloned()))
             .collect();
 
-        for (i, param) in params.iter().enumerate() {
-            let val = args.get(i).cloned().unwrap_or(Value::Str(String::new()));
+        for (i, (param, default)) in params.iter().enumerate() {
+            let val = if let Some(v) = args.get(i) {
+                v.clone()
+            } else if let Some(def_expr) = default {
+                self.eval_expr(def_expr, fs, cwd, disk_path, password)?
+            } else {
+                Value::Str(String::new())
+            };
             self.variables.insert(param.clone(), val);
         }
 
@@ -2178,5 +2195,77 @@ mod tests {
         let (interp, _, _) = run_capture("a = (to_str 42) ; b = (to_str true)");
         assert_eq!(interp.variables.get("a"), Some(&Value::Str("42".into())));
         assert_eq!(interp.variables.get("b"), Some(&Value::Str("true".into())));
+    }
+
+    #[test]
+    fn test_default_param() {
+        let (interp, _, _) = run_capture("fn greet(name salut = \"bonjour\") { return \"$salut $name\" }\na = (greet \"Alice\") ; b = (greet \"Bob\" \"salut\")");
+        assert_eq!(interp.variables.get("a"), Some(&Value::Str("bonjour Alice".into())));
+        assert_eq!(interp.variables.get("b"), Some(&Value::Str("salut Bob".into())));
+    }
+
+    #[test]
+    fn test_default_param_int() {
+        let (interp, _, _) = run_capture("fn add(a b = 10) { return ($a + $b) }\nx = (add 5) ; y = (add 5 20)");
+        assert_eq!(interp.variables.get("x"), Some(&Value::Int(15)));
+        assert_eq!(interp.variables.get("y"), Some(&Value::Int(25)));
+    }
+
+    #[test]
+    fn test_list_head() {
+        let (interp, _, _) = run_capture("a = (list:head [1, 2, 3, 4, 5] 3)");
+        assert_eq!(interp.variables.get("a"), Some(&Value::Stream(vec![Value::Int(1), Value::Int(2), Value::Int(3)])));
+    }
+
+    #[test]
+    fn test_list_head_default() {
+        let (interp, _, _) = run_capture("a = (list:head [1, 2, 3])");
+        assert_eq!(interp.variables.get("a"), Some(&Value::Stream(vec![Value::Int(1), Value::Int(2), Value::Int(3)])));
+    }
+
+    #[test]
+    fn test_list_tail() {
+        let (interp, _, _) = run_capture("a = (list:tail [1, 2, 3, 4, 5] 3)");
+        assert_eq!(interp.variables.get("a"), Some(&Value::Stream(vec![Value::Int(3), Value::Int(4), Value::Int(5)])));
+    }
+
+    #[test]
+    fn test_list_wc() {
+        let (interp, _, _) = run_capture("a = (list:wc [1, 2, 3, 4])");
+        assert_eq!(interp.variables.get("a"), Some(&Value::Int(4)));
+    }
+
+    #[test]
+    fn test_list_first_last() {
+        let (interp, _, _) = run_capture("a = (list:first [10, 20, 30]) ; b = (list:last [10, 20, 30])");
+        assert_eq!(interp.variables.get("a"), Some(&Value::Int(10)));
+        assert_eq!(interp.variables.get("b"), Some(&Value::Int(30)));
+    }
+
+    #[test]
+    fn test_list_sum() {
+        let (interp, _, _) = run_capture("a = (list:sum [1, 2, 3, 4, 5])");
+        assert_eq!(interp.variables.get("a"), Some(&Value::Int(15)));
+    }
+
+    #[test]
+    fn test_list_flatten() {
+        let (interp, _, _) = run_capture("a = (list:flatten [[1, 2], [3, 4]])");
+        assert_eq!(interp.variables.get("a"), Some(&Value::Stream(vec![Value::Int(1), Value::Int(2), Value::Int(3), Value::Int(4)])));
+    }
+
+    #[test]
+    fn test_list_zip() {
+        let (interp, _, _) = run_capture("x = [1, 2] ; y = [3, 4] ; a = (list:zip $x $y)");
+        assert_eq!(interp.variables.get("a"), Some(&Value::Stream(vec![
+            Value::Stream(vec![Value::Int(1), Value::Int(3)]),
+            Value::Stream(vec![Value::Int(2), Value::Int(4)]),
+        ])));
+    }
+
+    #[test]
+    fn test_head_shortname() {
+        let (interp, _, _) = run_capture("a = (head [1, 2, 3, 4, 5] 2)");
+        assert_eq!(interp.variables.get("a"), Some(&Value::Stream(vec![Value::Int(1), Value::Int(2)])));
     }
 }

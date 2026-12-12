@@ -209,6 +209,21 @@ fn add(a b) {
 
 Les paramètres sont séparés par des espaces dans les parenthèses.
 
+### Paramètres optionnels
+
+Un paramètre peut avoir une valeur par défaut avec `=` :
+
+```sh
+fn greet(name salut = "bonjour") {
+    echo "$salut $name"
+}
+
+greet "Alice"            # bonjour Alice
+greet "Bob" "salut"      # salut Bob
+```
+
+Les paramètres obligatoires doivent précéder les paramètres optionnels.
+
 ### Appel en contexte commande
 
 ```sh
@@ -371,6 +386,7 @@ Namespaces disponibles :
 - `str:` — opérations sur les chaînes (upper, lower, trim, contains, split, join, etc.)
 - `math:` — fonctions mathématiques (floor, ceil, round, sqrt, min, max, sort, etc.)
 - `map:` — opérations sur les maps (keys, values, has_key)
+- `list:` — opérations sur les listes (head, tail, wc, first, last, sum, flatten, zip)
 
 Fonctions sans namespace : `len`, `typeof`, `to_int`, `to_float`, `to_str`, `push`, `pop`, `set`, `remove`.
 
@@ -649,6 +665,63 @@ Inverse un tableau ou une chaîne.
 (reverse "hello")    # "olleh"
 ```
 
+## Fonctions de listes (`list:`)
+
+Toutes scriptées en pocshell, utilisant les paramètres optionnels.
+
+### head / tail
+
+Retourne les n premiers / derniers éléments (par défaut 10).
+
+```sh
+(head [1, 2, 3, 4, 5] 3)   # [1, 2, 3]
+(tail [1, 2, 3, 4, 5] 2)   # [4, 5]
+(head [1, 2, 3])            # [1, 2, 3] (moins de 10 éléments)
+```
+
+### wc
+
+Compte le nombre d'éléments.
+
+```sh
+(wc [1, 2, 3, 4])           # 4
+```
+
+### first / last
+
+Retourne le premier / dernier élément.
+
+```sh
+(first [10, 20, 30])        # 10
+(last [10, 20, 30])         # 30
+```
+
+### sum
+
+Somme les éléments numériques.
+
+```sh
+(sum [1, 2, 3, 4, 5])       # 15
+```
+
+### flatten
+
+Aplatit un tableau de tableaux.
+
+```sh
+(flatten [[1, 2], [3, 4]])  # [1, 2, 3, 4]
+```
+
+### zip
+
+Combine deux tableaux en paires.
+
+```sh
+a = [1, 2]
+b = [3, 4]
+(zip $a $b)                  # [[1, 3], [2, 4]]
+```
+
 ## Commentaires
 
 ```sh
@@ -680,6 +753,7 @@ postfix      = primaire ('[' expr ']')*
 fn           = 'fn' NOM '(' params ')' bloc
 native       = 'native' NOM '(' params ')'
 closure      = 'fn' '(' params ')' bloc
+params       = (IDENT ('=' valeur)?)*
 return       = 'return' expression?
 break        = 'break'
 continue     = 'continue'
@@ -700,6 +774,7 @@ Fichiers sources :
 - `src/stdlib/math.psh` : `abs` + déclarations natives (min, max, floor, ceil, round, sqrt, sort, reverse)
 - `src/stdlib/str.psh` : `starts_with`, `ends_with` + déclarations natives (trim, upper, lower, contains, replace, substr, split, join)
 - `src/stdlib/map.psh` : déclarations natives (keys, values, has_key)
+- `src/stdlib/list.psh` : `head`, `tail`, `wc`, `first`, `last`, `sum`, `flatten`, `zip` (entièrement scriptées)
 
 ### Déclarations `native`
 

@@ -1,0 +1,74 @@
+fn head(input n = 10) {
+    result = []
+    i = 0
+    for x in $input {
+        if ($i >= $n) { break }
+        push $result $x
+        i += 1
+    }
+    return $result
+}
+
+fn tail(input n = 10) {
+    l = (len $input)
+    start = ($l - $n)
+    if ($start < 0) { start = 0 }
+    result = []
+    i = 0
+    for x in $input {
+        if ($i >= $start) { push $result $x }
+        i += 1
+    }
+    return $result
+}
+
+fn wc(input) {
+    return (len $input)
+}
+
+fn sum(input) {
+    result = 0
+    for x in $input {
+        result += $x
+    }
+    return $result
+}
+
+fn flatten(input) {
+    result = []
+    for sub in $input {
+        for x in $sub {
+            push $result $x
+        }
+    }
+    return $result
+}
+
+fn first(input) {
+    for x in $input {
+        return $x
+    }
+}
+
+fn last(input) {
+    result = 0
+    for x in $input {
+        result = $x
+    }
+    return $result
+}
+
+fn zip(a b) {
+    result = []
+    la = (len $a)
+    lb = (len $b)
+    n = $la
+    if ($lb < $n) { n = $lb }
+    for i in (0..($n - 1)) {
+        va = $a[$i]
+        vb = $b[$i]
+        pair = [$va, $vb]
+        push $result $pair
+    }
+    return $result
+}

@@ -1,4 +1,5 @@
 pub type Block = Vec<Stmt>;
+pub type Param = (String, Option<Expr>);
 
 #[derive(Debug, Clone)]
 pub enum Stmt {
@@ -23,13 +24,13 @@ pub enum Stmt {
     },
     FnDef {
         name: String,
-        params: Vec<String>,
+        params: Vec<Param>,
         body: Block,
     },
     Return(Option<Expr>),
     NativeDef {
         name: String,
-        params: Vec<String>,
+        params: Vec<Param>,
     },
     Break,
     Continue,
@@ -104,7 +105,7 @@ pub enum Expr {
         index: Box<Expr>,
     },
     Closure {
-        params: Vec<String>,
+        params: Vec<Param>,
         body: Block,
     },
 }
