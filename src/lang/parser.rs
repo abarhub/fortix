@@ -121,6 +121,44 @@ impl Parser {
                 self.advance();
                 Ok(Expr::Var(name))
             }
+            Token::LBracket => {
+                self.advance();
+                let mut elements = Vec::new();
+                if *self.peek() != Token::RBracket {
+                    elements.push(self.parse_expr()?);
+                    while *self.peek() == Token::Comma {
+                        self.advance();
+                        if *self.peek() == Token::RBracket {
+                            break;
+                        }
+                        elements.push(self.parse_expr()?);
+                    }
+                }
+                self.expect(&Token::RBracket)?;
+                Ok(Expr::Array(elements))
+            }
+            Token::LBrace => {
+                self.advance();
+                let mut entries = Vec::new();
+                if *self.peek() != Token::RBrace {
+                    let key = self.parse_map_key()?;
+                    self.expect(&Token::Colon)?;
+                    let value = self.parse_expr()?;
+                    entries.push((key, value));
+                    while *self.peek() == Token::Comma {
+                        self.advance();
+                        if *self.peek() == Token::RBrace {
+                            break;
+                        }
+                        let key = self.parse_map_key()?;
+                        self.expect(&Token::Colon)?;
+                        let value = self.parse_expr()?;
+                        entries.push((key, value));
+                    }
+                }
+                self.expect(&Token::RBrace)?;
+                Ok(Expr::MapLiteral(entries))
+            }
             Token::Word(w) => {
                 self.advance();
                 Ok(Expr::Str(w))
@@ -525,7 +563,28 @@ impl Parser {
                     operand: Box::new(operand),
                 })
             }
-            _ => self.parse_primary(),
+            _ => self.parse_postfix(),
+        }
+    }
+
+    fn parse_postfix(&mut self) -> Result<Expr, String> {
+        let mut expr = self.parse_primary()?;
+        while *self.peek() == Token::LBracket {
+            self.advance();
+            let index = self.parse_expr()?;
+            self.expect(&Token::RBracket)?;
+            expr = Expr::Index {
+                expr: Box::new(expr),
+                index: Box::new(index),
+            };
+        }
+        Ok(expr)
+    }
+
+    fn parse_map_key(&mut self) -> Result<String, String> {
+        match self.advance() {
+            Token::Ident(s) | Token::Word(s) | Token::Str(s) => Ok(s),
+            t => Err(format!("clé de map attendue, obtenu {:?}", t)),
         }
     }
 
@@ -565,6 +624,44 @@ impl Parser {
                 self.expect(&Token::RParen)?;
                 Ok(expr)
             }
+            Token::LBracket => {
+                self.advance();
+                let mut elements = Vec::new();
+                if *self.peek() != Token::RBracket {
+                    elements.push(self.parse_expr()?);
+                    while *self.peek() == Token::Comma {
+                        self.advance();
+                        if *self.peek() == Token::RBracket {
+                            break;
+                        }
+                        elements.push(self.parse_expr()?);
+                    }
+                }
+                self.expect(&Token::RBracket)?;
+                Ok(Expr::Array(elements))
+            }
+            Token::LBrace => {
+                self.advance();
+                let mut entries = Vec::new();
+                if *self.peek() != Token::RBrace {
+                    let key = self.parse_map_key()?;
+                    self.expect(&Token::Colon)?;
+                    let value = self.parse_expr()?;
+                    entries.push((key, value));
+                    while *self.peek() == Token::Comma {
+                        self.advance();
+                        if *self.peek() == Token::RBrace {
+                            break;
+                        }
+                        let key = self.parse_map_key()?;
+                        self.expect(&Token::Colon)?;
+                        let value = self.parse_expr()?;
+                        entries.push((key, value));
+                    }
+                }
+                self.expect(&Token::RBrace)?;
+                Ok(Expr::MapLiteral(entries))
+            }
             Token::Ident(name) => {
                 self.advance();
                 let mut args = Vec::new();
@@ -573,7 +670,7 @@ impl Parser {
                         Token::Int(_) | Token::Float(_) | Token::Str(_)
                         | Token::InterpStr(_) | Token::Var(_) | Token::True
                         | Token::False | Token::LParen | Token::Ident(_)
-                        | Token::Minus | Token::Not => {
+                        | Token::Minus | Token::Not | Token::LBracket => {
                             args.push(self.parse_unary()?);
                         }
                         _ => break,

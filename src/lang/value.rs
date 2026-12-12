@@ -7,6 +7,7 @@ pub enum Value {
     Str(String),
     Bool(bool),
     Stream(Vec<Value>),
+    Map(Vec<(String, Value)>),
 }
 
 impl fmt::Display for Value {
@@ -20,6 +21,13 @@ impl fmt::Display for Value {
                 let items: Vec<String> = v.iter().map(|val| val.to_string()).collect();
                 write!(f, "[{}]", items.join(", "))
             }
+            Value::Map(entries) => {
+                let items: Vec<String> = entries
+                    .iter()
+                    .map(|(k, v)| format!("{}: {}", k, v))
+                    .collect();
+                write!(f, "{{{}}}", items.join(", "))
+            }
         }
     }
 }
@@ -32,6 +40,7 @@ impl Value {
             Value::Float(v) => *v != 0.0,
             Value::Str(s) => !s.is_empty(),
             Value::Stream(v) => !v.is_empty(),
+            Value::Map(entries) => !entries.is_empty(),
         }
     }
 
@@ -44,6 +53,7 @@ impl Value {
                 .parse()
                 .map_err(|_| format!("impossible de convertir '{}' en entier", s)),
             Value::Stream(_) => Err("impossible de convertir un flux en entier".to_string()),
+            Value::Map(_) => Err("impossible de convertir une map en entier".to_string()),
         }
     }
 
@@ -153,6 +163,7 @@ impl Value {
             Value::Str(_) => "chaîne",
             Value::Bool(_) => "booléen",
             Value::Stream(_) => "flux",
+            Value::Map(_) => "map",
         }
     }
 }

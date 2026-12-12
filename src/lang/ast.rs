@@ -92,6 +92,12 @@ pub enum Expr {
         name: String,
         args: Vec<Expr>,
     },
+    Array(Vec<Expr>),
+    MapLiteral(Vec<(String, Expr)>),
+    Index {
+        expr: Box<Expr>,
+        index: Box<Expr>,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]

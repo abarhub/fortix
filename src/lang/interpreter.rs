@@ -636,6 +636,44 @@ impl Interpreter {
                     None => Ok(Value::Str(String::new())),
                 }
             }
+            Expr::Array(elements) => {
+                let mut values = Vec::new();
+                for e in elements {
+                    values.push(self.eval_expr(e, fs, cwd, disk_path, password)?);
+                }
+                Ok(Value::Stream(values))
+            }
+            Expr::MapLiteral(entries) => {
+                let mut result = Vec::new();
+                for (key, value_expr) in entries {
+                    let val = self.eval_expr(value_expr, fs, cwd, disk_path, password)?;
+                    result.push((key.clone(), val));
+                }
+                Ok(Value::Map(result))
+            }
+            Expr::Index { expr, index } => {
+                let collection = self.eval_expr(expr, fs, cwd, disk_path, password)?;
+                let idx = self.eval_expr(index, fs, cwd, disk_path, password)?;
+                match (&collection, &idx) {
+                    (Value::Stream(v), Value::Int(i)) => {
+                        let i = *i as usize;
+                        v.get(i).cloned().ok_or_else(|| format!("index {} hors limites (taille {})", i, v.len()))
+                    }
+                    (Value::Map(entries), Value::Str(key)) => {
+                        entries.iter()
+                            .find(|(k, _)| k == key)
+                            .map(|(_, v)| v.clone())
+                            .ok_or_else(|| format!("clé '{}' introuvable", key))
+                    }
+                    (Value::Str(s), Value::Int(i)) => {
+                        let i = *i as usize;
+                        s.chars().nth(i)
+                            .map(|c| Value::Str(c.to_string()))
+                            .ok_or_else(|| format!("index {} hors limites (taille {})", i, s.len()))
+                    }
+                    _ => Err(format!("indexation non supportée: {}[{}]", collection.type_name(), idx.type_name())),
+                }
+            }
         }
     }
 
@@ -648,7 +686,39 @@ impl Interpreter {
                 Some(match val {
                     Value::Str(s) => Ok(Value::Int(s.len() as i64)),
                     Value::Stream(v) => Ok(Value::Int(v.len() as i64)),
+                    Value::Map(entries) => Ok(Value::Int(entries.len() as i64)),
                     other => Err(format!("len: type non supporté '{}'", other.type_name())),
+                })
+            }
+            "keys" => {
+                let val = args.into_iter().next().unwrap_or(Value::Str(String::new()));
+                Some(match val {
+                    Value::Map(entries) => {
+                        let keys: Vec<Value> = entries.into_iter().map(|(k, _)| Value::Str(k)).collect();
+                        Ok(Value::Stream(keys))
+                    }
+                    other => Err(format!("keys: type '{}' n'est pas une map", other.type_name())),
+                })
+            }
+            "values" => {
+                let val = args.into_iter().next().unwrap_or(Value::Str(String::new()));
+                Some(match val {
+                    Value::Map(entries) => {
+                        let vals: Vec<Value> = entries.into_iter().map(|(_, v)| v).collect();
+                        Ok(Value::Stream(vals))
+                    }
+                    other => Err(format!("values: type '{}' n'est pas une map", other.type_name())),
+                })
+            }
+            "has_key" => {
+                let mut it = args.into_iter();
+                let map_val = it.next().unwrap_or(Value::Str(String::new()));
+                let key = it.next().unwrap_or(Value::Str(String::new())).to_string();
+                Some(match map_val {
+                    Value::Map(entries) => {
+                        Ok(Value::Bool(entries.iter().any(|(k, _)| k == &key)))
+                    }
+                    other => Err(format!("has_key: type '{}' n'est pas une map", other.type_name())),
                 })
             }
             "trim" => {
@@ -1136,5 +1206,141 @@ mod tests {
     fn test_string_ops_in_command() {
         let (_, out) = run_with_output(r#"upper "hello""#);
         assert_eq!(out.trim(), "HELLO");
+    }
+
+    // --- arrays and maps ---
+
+    #[test]
+    fn test_array_literal() {
+        let (interp, _, _) = run_capture("a = [1, 2, 3]");
+        match interp.variables.get("a") {
+            Some(Value::Stream(v)) => {
+                assert_eq!(v.len(), 3);
+                assert_eq!(v[0], Value::Int(1));
+                assert_eq!(v[2], Value::Int(3));
+            }
+            other => panic!("expected stream, got {:?}", other),
+        }
+    }
+
+    #[test]
+    fn test_array_empty() {
+        let (interp, _, _) = run_capture("a = []");
+        match interp.variables.get("a") {
+            Some(Value::Stream(v)) => assert_eq!(v.len(), 0),
+            other => panic!("expected empty stream, got {:?}", other),
+        }
+    }
+
+    #[test]
+    fn test_array_index() {
+        let (interp, _, _) = run_capture("a = [10, 20, 30] ; r = ($a[1])");
+        assert_eq!(interp.variables.get("r"), Some(&Value::Int(20)));
+    }
+
+    #[test]
+    fn test_array_with_exprs() {
+        let (interp, _, _) = run_capture("x = 5 ; a = [$x, ($x + 1), ($x * 2)]");
+        match interp.variables.get("a") {
+            Some(Value::Stream(v)) => {
+                assert_eq!(v[0], Value::Int(5));
+                assert_eq!(v[1], Value::Int(6));
+                assert_eq!(v[2], Value::Int(10));
+            }
+            other => panic!("expected stream, got {:?}", other),
+        }
+    }
+
+    #[test]
+    fn test_array_len() {
+        let (interp, _, _) = run_capture("a = [1, 2, 3, 4] ; n = (len $a)");
+        assert_eq!(interp.variables.get("n"), Some(&Value::Int(4)));
+    }
+
+    #[test]
+    fn test_array_each() {
+        let (interp, _, _) = run_capture(
+            r#"a = ["a", "b", "c"] ; r = "" ; ($a) | each { r = ($r + $it) }"#,
+        );
+        assert_eq!(interp.variables.get("r"), Some(&Value::Str("abc".into())));
+    }
+
+    #[test]
+    fn test_map_literal() {
+        let (interp, _, _) = run_capture(r#"m = {name: "Alice", age: 30}"#);
+        match interp.variables.get("m") {
+            Some(Value::Map(entries)) => {
+                assert_eq!(entries.len(), 2);
+                assert_eq!(entries[0], ("name".to_string(), Value::Str("Alice".into())));
+                assert_eq!(entries[1], ("age".to_string(), Value::Int(30)));
+            }
+            other => panic!("expected map, got {:?}", other),
+        }
+    }
+
+    #[test]
+    fn test_map_empty() {
+        let (interp, _, _) = run_capture("m = {}");
+        match interp.variables.get("m") {
+            Some(Value::Map(entries)) => assert_eq!(entries.len(), 0),
+            other => panic!("expected empty map, got {:?}", other),
+        }
+    }
+
+    #[test]
+    fn test_map_index() {
+        let (interp, _, _) = run_capture(r#"m = {name: "Alice", age: 30} ; r = ($m["name"])"#);
+        assert_eq!(interp.variables.get("r"), Some(&Value::Str("Alice".into())));
+    }
+
+    #[test]
+    fn test_map_keys() {
+        let (interp, _, _) = run_capture(r#"m = {a: 1, b: 2} ; k = (keys $m)"#);
+        match interp.variables.get("k") {
+            Some(Value::Stream(v)) => {
+                assert_eq!(v.len(), 2);
+                assert_eq!(v[0], Value::Str("a".into()));
+                assert_eq!(v[1], Value::Str("b".into()));
+            }
+            other => panic!("expected stream, got {:?}", other),
+        }
+    }
+
+    #[test]
+    fn test_map_values() {
+        let (interp, _, _) = run_capture(r#"m = {x: 10, y: 20} ; v = (values $m)"#);
+        match interp.variables.get("v") {
+            Some(Value::Stream(v)) => {
+                assert_eq!(v.len(), 2);
+                assert_eq!(v[0], Value::Int(10));
+                assert_eq!(v[1], Value::Int(20));
+            }
+            other => panic!("expected stream, got {:?}", other),
+        }
+    }
+
+    #[test]
+    fn test_map_has_key() {
+        let (interp, _, _) = run_capture(r#"m = {name: "Alice"} ; r = (has_key $m "name") ; s = (has_key $m "age")"#);
+        assert_eq!(interp.variables.get("r"), Some(&Value::Bool(true)));
+        assert_eq!(interp.variables.get("s"), Some(&Value::Bool(false)));
+    }
+
+    #[test]
+    fn test_map_len() {
+        let (interp, _, _) = run_capture(r#"m = {a: 1, b: 2, c: 3} ; n = (len $m)"#);
+        assert_eq!(interp.variables.get("n"), Some(&Value::Int(3)));
+    }
+
+    #[test]
+    fn test_string_index() {
+        let (interp, _, _) = run_capture(r#"s = "hello" ; r = ($s[1])"#);
+        assert_eq!(interp.variables.get("r"), Some(&Value::Str("e".into())));
+    }
+
+    #[test]
+    fn test_nested_array() {
+        let (interp, _, _) = run_capture("a = [[1, 2], [3, 4]] ; r = ($a[1][0])");
+        assert_eq!(interp.variables.get("r"), Some(&Value::Int(3)));
     }
 }

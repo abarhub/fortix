@@ -8,7 +8,8 @@
 | Décimal | `3.14`, `-0.5` | Flottant 64 bits (f64) |
 | Chaîne | `"hello"`, `'raw'` | Guillemets doubles (interpolation) ou simples (littéral) |
 | Booléen | `true`, `false` | |
-| Flux | `[1, 2, 3]` | Séquence de valeurs, produit par les ranges et `split` |
+| Tableau | `[1, 2, 3]` | Séquence de valeurs, aussi produit par les ranges et `split` |
+| Map | `{name: "Alice", age: 30}` | Associations clé-valeur ordonnées |
 
 La promotion de type est automatique : un calcul mixte entier/décimal produit un décimal.
 
@@ -21,6 +22,46 @@ result = ($x + 10)
 ```
 
 Accès avec `$` : `$name`, `$x`. L'interpolation fonctionne dans les chaînes à guillemets doubles : `"bonjour $name"`.
+
+## Tableaux
+
+```sh
+a = [1, 2, 3]
+vide = []
+mixed = ["hello", 42, true]
+nested = [[1, 2], [3, 4]]
+```
+
+Accès par index (base 0) :
+
+```sh
+($a[0])          # 1
+($a[2])          # 3
+($nested[1][0])  # 3
+```
+
+Les tableaux sont des flux : toutes les opérations de stream (`each`, `where`, `map`, `count`) fonctionnent dessus.
+
+```sh
+[10, 20, 30] | each { echo $it }
+[1, 2, 3, 4] | where ($it > 2) | count   # 2
+```
+
+## Maps (dictionnaires)
+
+```sh
+m = {name: "Alice", age: 30}
+vide = {}
+```
+
+Les clés sont des identifiants ou des chaînes. Les valeurs peuvent être de n'importe quel type.
+
+Accès par clé :
+
+```sh
+($m["name"])     # "Alice"
+($m["age"])      # 30
+```
 
 ## Opérateurs arithmétiques
 
@@ -237,17 +278,18 @@ echo "ajout" >> /fichier.txt
 | `rm fichier` | Supprime un fichier |
 | `exit` | Quitte le shell |
 
-## Fonctions intégrées (chaînes et flux)
+## Fonctions intégrées (chaînes, flux et maps)
 
 Toutes ces fonctions sont utilisables en commande (`upper "hello"`) et en expression (`(upper "hello")`).
 
 ### len
 
-Retourne la longueur d'une chaîne ou le nombre d'éléments d'un flux.
+Retourne la longueur d'une chaîne, le nombre d'éléments d'un tableau/flux, ou le nombre d'entrées d'une map.
 
 ```sh
 (len "hello")       # 5
-(len (1..10))       # 10
+(len [1, 2, 3])     # 3
+(len {a: 1, b: 2})  # 2
 ```
 
 ### trim
@@ -332,6 +374,52 @@ Joint les éléments d'un flux avec un délimiteur. Retourne une chaîne.
 (join (split "a,b,c" ",") "-")  # "a-b-c"
 ```
 
+### keys
+
+Retourne les clés d'une map sous forme de flux.
+
+```sh
+m = {a: 1, b: 2}
+(keys $m)           # [a, b]
+```
+
+### values
+
+Retourne les valeurs d'une map sous forme de flux.
+
+```sh
+m = {x: 10, y: 20}
+(values $m)         # [10, 20]
+```
+
+### has_key
+
+Teste si une map contient une clé. Retourne un booléen.
+
+```sh
+m = {name: "Alice"}
+(has_key $m "name")   # true
+(has_key $m "age")    # false
+```
+
+## Indexation
+
+L'opérateur `[]` permet d'accéder aux éléments par index ou par clé :
+
+```sh
+a = [10, 20, 30]
+($a[0])              # 10 (tableau par index)
+
+m = {name: "Alice"}
+($m["name"])         # "Alice" (map par clé)
+
+s = "hello"
+($s[1])              # "e" (chaîne par index)
+
+nested = [[1, 2], [3, 4]]
+($nested[1][0])      # 3 (indexation chaînée)
+```
+
 ## Commentaires
 
 ```sh
@@ -351,11 +439,15 @@ x = 1 ; y = 2 ; echo ($x + $y)
 
 ```
 instruction  = assignation | pipeline | if | for | while | fn | return
-assignation  = IDENT '=' expression
+assignation  = IDENT '=' valeur
 pipeline     = étape ('|' étape)* redirection?
 étape        = commande | expression | each | where | map | count
 commande     = NOM arg*
 expression   = '(' expr ')'
+valeur       = expression | tableau | map | littéral | VARIABLE | MOT
+tableau      = '[' (expr (',' expr)*)? ']'
+map          = '{' (CLÉ ':' expr (',' CLÉ ':' expr)*)? '}'
+postfix      = primaire ('[' expr ']')*
 fn           = 'fn' NOM '(' params ')' bloc
 return       = 'return' expression?
 if           = 'if' condition bloc ('else' (if | bloc))?

@@ -68,6 +68,10 @@ impl Lexer {
                 | '"'
                 | '\''
                 | '$'
+                | '['
+                | ']'
+                | ','
+                | ':'
         )
     }
 
@@ -111,6 +115,22 @@ impl Lexer {
             '}' => {
                 self.advance();
                 Ok(Token::RBrace)
+            }
+            '[' => {
+                self.advance();
+                Ok(Token::LBracket)
+            }
+            ']' => {
+                self.advance();
+                Ok(Token::RBracket)
+            }
+            ',' => {
+                self.advance();
+                Ok(Token::Comma)
+            }
+            ':' => {
+                self.advance();
+                Ok(Token::Colon)
             }
             '|' => {
                 self.advance();
