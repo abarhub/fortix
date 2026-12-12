@@ -420,6 +420,110 @@ nested = [[1, 2], [3, 4]]
 ($nested[1][0])      # 3 (indexation chaînée)
 ```
 
+## Mutation des collections
+
+### push
+
+Ajoute un élément à la fin d'un tableau.
+
+```sh
+a = [1, 2]
+push $a 3           # a vaut [1, 2, 3]
+```
+
+### pop
+
+Retire et affiche le dernier élément d'un tableau.
+
+```sh
+a = [1, 2, 3]
+pop $a              # affiche 3, a vaut [1, 2]
+```
+
+### set
+
+Modifie un élément par index (tableau) ou par clé (map). Pour une map, ajoute la clé si elle n'existe pas.
+
+```sh
+a = [1, 2, 3]
+set $a 1 99         # a vaut [1, 99, 3]
+
+m = {x: 1}
+set $m "x" 42       # m vaut {x: 42}
+set $m "y" 10       # m vaut {x: 42, y: 10}
+```
+
+### remove
+
+Supprime un élément par index (tableau) ou par clé (map).
+
+```sh
+a = [1, 2, 3]
+remove $a 1         # a vaut [1, 3]
+
+m = {a: 1, b: 2}
+remove $m "b"       # m vaut {a: 1}
+```
+
+## Fonctions mathématiques
+
+### abs
+
+Retourne la valeur absolue.
+
+```sh
+(abs -5)            # 5
+(abs 3.14)          # 3.14
+```
+
+### min / max
+
+Avec 2 arguments, retourne le plus petit / plus grand. Avec un tableau, retourne le min / max du tableau.
+
+```sh
+(min 3 7)           # 3
+(max 3 7)           # 7
+(min [5, 1, 3])     # 1
+(max [5, 1, 3])     # 5
+```
+
+### floor / ceil / round
+
+Convertit un décimal en entier par troncature, arrondi supérieur ou arrondi au plus proche.
+
+```sh
+(floor 3.7)         # 3
+(ceil 3.2)          # 4
+(round 3.5)         # 4
+```
+
+### sqrt
+
+Retourne la racine carrée (toujours un décimal).
+
+```sh
+(sqrt 16)           # 4.0
+(sqrt 2)            # 1.4142135623730951
+```
+
+### sort
+
+Trie un tableau en ordre croissant.
+
+```sh
+(sort [3, 1, 2])                    # [1, 2, 3]
+(sort ["banana", "apple", "cherry"]) # [apple, banana, cherry]
+```
+
+### reverse
+
+Inverse un tableau ou une chaîne.
+
+```sh
+(reverse [1, 2, 3])  # [3, 2, 1]
+(reverse "hello")    # "olleh"
+```
+
 ## Commentaires
 
 ```sh

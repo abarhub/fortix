@@ -384,6 +384,121 @@ impl Interpreter {
 
         let arg_values = self.resolve_args_as_values(&cmd.args, fs, cwd, disk_path, password);
 
+        // --- mutation commands (need &mut self.variables) ---
+        match cmd.name.as_str() {
+            "push" => {
+                if arg_values.len() < 2 {
+                    eprintln!("push: 2 arguments attendus (tableau, valeur)");
+                    return String::new();
+                }
+                let var_name = &cmd.args[0];
+                let var_name = match var_name {
+                    Arg::Var(n) => n.clone(),
+                    Arg::Word(n) => n.clone(),
+                    _ => { eprintln!("push: premier argument doit être une variable"); return String::new(); }
+                };
+                let val = arg_values[1].clone();
+                if let Some(Value::Stream(v)) = self.variables.get_mut(&var_name) {
+                    v.push(val);
+                } else {
+                    eprintln!("push: '{}' n'est pas un tableau", var_name);
+                }
+                return String::new();
+            }
+            "pop" => {
+                if arg_values.is_empty() {
+                    eprintln!("pop: 1 argument attendu (tableau)");
+                    return String::new();
+                }
+                let var_name = &cmd.args[0];
+                let var_name = match var_name {
+                    Arg::Var(n) => n.clone(),
+                    Arg::Word(n) => n.clone(),
+                    _ => { eprintln!("pop: premier argument doit être une variable"); return String::new(); }
+                };
+                if let Some(Value::Stream(v)) = self.variables.get_mut(&var_name) {
+                    if let Some(val) = v.pop() {
+                        return format!("{}\n", val);
+                    }
+                } else {
+                    eprintln!("pop: '{}' n'est pas un tableau", var_name);
+                }
+                return String::new();
+            }
+            "set" => {
+                if arg_values.len() < 3 {
+                    eprintln!("set: 3 arguments attendus (collection, clé/index, valeur)");
+                    return String::new();
+                }
+                let var_name = &cmd.args[0];
+                let var_name = match var_name {
+                    Arg::Var(n) => n.clone(),
+                    Arg::Word(n) => n.clone(),
+                    _ => { eprintln!("set: premier argument doit être une variable"); return String::new(); }
+                };
+                let key = arg_values[1].clone();
+                let val = arg_values[2].clone();
+                match self.variables.get_mut(&var_name) {
+                    Some(Value::Stream(v)) => {
+                        if let Value::Int(i) = key {
+                            let idx = i as usize;
+                            if idx < v.len() {
+                                v[idx] = val;
+                            } else {
+                                eprintln!("set: index {} hors limites (taille {})", i, v.len());
+                            }
+                        } else {
+                            eprintln!("set: index de tableau doit être un entier");
+                        }
+                    }
+                    Some(Value::Map(entries)) => {
+                        let key_str = key.to_string();
+                        if let Some(entry) = entries.iter_mut().find(|(k, _)| k == &key_str) {
+                            entry.1 = val;
+                        } else {
+                            entries.push((key_str, val));
+                        }
+                    }
+                    _ => { eprintln!("set: '{}' n'est pas un tableau ni une map", var_name); }
+                }
+                return String::new();
+            }
+            "remove" => {
+                if arg_values.len() < 2 {
+                    eprintln!("remove: 2 arguments attendus (collection, clé/index)");
+                    return String::new();
+                }
+                let var_name = &cmd.args[0];
+                let var_name = match var_name {
+                    Arg::Var(n) => n.clone(),
+                    Arg::Word(n) => n.clone(),
+                    _ => { eprintln!("remove: premier argument doit être une variable"); return String::new(); }
+                };
+                let key = arg_values[1].clone();
+                match self.variables.get_mut(&var_name) {
+                    Some(Value::Stream(v)) => {
+                        if let Value::Int(i) = key {
+                            let idx = i as usize;
+                            if idx < v.len() {
+                                v.remove(idx);
+                            } else {
+                                eprintln!("remove: index {} hors limites (taille {})", i, v.len());
+                            }
+                        } else {
+                            eprintln!("remove: index de tableau doit être un entier");
+                        }
+                    }
+                    Some(Value::Map(entries)) => {
+                        let key_str = key.to_string();
+                        entries.retain(|(k, _)| k != &key_str);
+                    }
+                    _ => { eprintln!("remove: '{}' n'est pas un tableau ni une map", var_name); }
+                }
+                return String::new();
+            }
+            _ => {}
+        }
+
         if let Some(result) = Self::call_builtin(&cmd.name, arg_values.clone()) {
             return match result {
                 Ok(val) => format!("{}\n", val),
@@ -791,6 +906,121 @@ impl Interpreter {
                         Ok(Value::Str(joined))
                     }
                     other => Ok(Value::Str(other.to_string())),
+                })
+            }
+            "abs" => {
+                let val = args.into_iter().next().unwrap_or(Value::Int(0));
+                Some(match val {
+                    Value::Int(n) => Ok(Value::Int(n.abs())),
+                    Value::Float(f) => Ok(Value::Float(f.abs())),
+                    other => Err(format!("abs: type non supporté '{}'", other.type_name())),
+                })
+            }
+            "min" => {
+                let mut it = args.into_iter();
+                let a = it.next().unwrap_or(Value::Int(0));
+                let b = it.next();
+                Some(match b {
+                    Some(b_val) => {
+                        match a.compare(&b_val) {
+                            Ok(std::cmp::Ordering::Less | std::cmp::Ordering::Equal) => Ok(a),
+                            Ok(std::cmp::Ordering::Greater) => Ok(b_val),
+                            Err(e) => Err(format!("min: {}", e)),
+                        }
+                    }
+                    None => match a {
+                        Value::Stream(v) if !v.is_empty() => {
+                            let mut m = v[0].clone();
+                            for val in &v[1..] {
+                                if let Ok(std::cmp::Ordering::Less) = val.compare(&m) {
+                                    m = val.clone();
+                                }
+                            }
+                            Ok(m)
+                        }
+                        Value::Stream(v) if v.is_empty() => Err("min: tableau vide".to_string()),
+                        _ => Ok(a),
+                    }
+                })
+            }
+            "max" => {
+                let mut it = args.into_iter();
+                let a = it.next().unwrap_or(Value::Int(0));
+                let b = it.next();
+                Some(match b {
+                    Some(b_val) => {
+                        match a.compare(&b_val) {
+                            Ok(std::cmp::Ordering::Greater | std::cmp::Ordering::Equal) => Ok(a),
+                            Ok(std::cmp::Ordering::Less) => Ok(b_val),
+                            Err(e) => Err(format!("max: {}", e)),
+                        }
+                    }
+                    None => match a {
+                        Value::Stream(v) if !v.is_empty() => {
+                            let mut m = v[0].clone();
+                            for val in &v[1..] {
+                                if let Ok(std::cmp::Ordering::Greater) = val.compare(&m) {
+                                    m = val.clone();
+                                }
+                            }
+                            Ok(m)
+                        }
+                        Value::Stream(v) if v.is_empty() => Err("max: tableau vide".to_string()),
+                        _ => Ok(a),
+                    }
+                })
+            }
+            "floor" => {
+                let val = args.into_iter().next().unwrap_or(Value::Int(0));
+                Some(match val {
+                    Value::Float(f) => Ok(Value::Int(f.floor() as i64)),
+                    Value::Int(n) => Ok(Value::Int(n)),
+                    other => Err(format!("floor: type non supporté '{}'", other.type_name())),
+                })
+            }
+            "ceil" => {
+                let val = args.into_iter().next().unwrap_or(Value::Int(0));
+                Some(match val {
+                    Value::Float(f) => Ok(Value::Int(f.ceil() as i64)),
+                    Value::Int(n) => Ok(Value::Int(n)),
+                    other => Err(format!("ceil: type non supporté '{}'", other.type_name())),
+                })
+            }
+            "round" => {
+                let val = args.into_iter().next().unwrap_or(Value::Int(0));
+                Some(match val {
+                    Value::Float(f) => Ok(Value::Int(f.round() as i64)),
+                    Value::Int(n) => Ok(Value::Int(n)),
+                    other => Err(format!("round: type non supporté '{}'", other.type_name())),
+                })
+            }
+            "sqrt" => {
+                let val = args.into_iter().next().unwrap_or(Value::Int(0));
+                Some(match val {
+                    Value::Float(f) => Ok(Value::Float(f.sqrt())),
+                    Value::Int(n) => Ok(Value::Float((n as f64).sqrt())),
+                    other => Err(format!("sqrt: type non supporté '{}'", other.type_name())),
+                })
+            }
+            "sort" => {
+                let val = args.into_iter().next().unwrap_or(Value::Stream(vec![]));
+                Some(match val {
+                    Value::Stream(mut v) => {
+                        v.sort_by(|a, b| a.compare(b).unwrap_or(std::cmp::Ordering::Equal));
+                        Ok(Value::Stream(v))
+                    }
+                    other => Err(format!("sort: type non supporté '{}'", other.type_name())),
+                })
+            }
+            "reverse" => {
+                let val = args.into_iter().next().unwrap_or(Value::Stream(vec![]));
+                Some(match val {
+                    Value::Stream(mut v) => {
+                        v.reverse();
+                        Ok(Value::Stream(v))
+                    }
+                    Value::Str(s) => Ok(Value::Str(s.chars().rev().collect())),
+                    other => Err(format!("reverse: type non supporté '{}'", other.type_name())),
                 })
             }
             _ => None,
@@ -1342,5 +1572,160 @@ mod tests {
     fn test_nested_array() {
         let (interp, _, _) = run_capture("a = [[1, 2], [3, 4]] ; r = ($a[1][0])");
         assert_eq!(interp.variables.get("r"), Some(&Value::Int(3)));
+    }
+
+    // --- mutation commands ---
+
+    #[test]
+    fn test_push() {
+        let (interp, _, _) = run_capture("a = [1, 2] ; push $a 3");
+        match interp.variables.get("a") {
+            Some(Value::Stream(v)) => {
+                assert_eq!(v.len(), 3);
+                assert_eq!(v[2], Value::Int(3));
+            }
+            other => panic!("expected stream, got {:?}", other),
+        }
+    }
+
+    #[test]
+    fn test_pop() {
+        let (interp, _, _) = run_capture("a = [1, 2, 3] ; pop $a ; n = (len $a)");
+        assert_eq!(interp.variables.get("n"), Some(&Value::Int(2)));
+    }
+
+    #[test]
+    fn test_pop_returns_value() {
+        let (_, out) = run_with_output("a = [10, 20, 30] ; pop $a");
+        assert_eq!(out.trim(), "30");
+    }
+
+    #[test]
+    fn test_set_array() {
+        let (interp, _, _) = run_capture("a = [1, 2, 3] ; set $a 1 99");
+        match interp.variables.get("a") {
+            Some(Value::Stream(v)) => assert_eq!(v[1], Value::Int(99)),
+            other => panic!("expected stream, got {:?}", other),
+        }
+    }
+
+    #[test]
+    fn test_set_map() {
+        let (interp, _, _) = run_capture(r#"m = {x: 1} ; set $m "x" 42 ; set $m "y" 10"#);
+        match interp.variables.get("m") {
+            Some(Value::Map(entries)) => {
+                assert_eq!(entries.len(), 2);
+                assert_eq!(entries[0], ("x".to_string(), Value::Int(42)));
+                assert_eq!(entries[1], ("y".to_string(), Value::Int(10)));
+            }
+            other => panic!("expected map, got {:?}", other),
+        }
+    }
+
+    #[test]
+    fn test_remove_array() {
+        let (interp, _, _) = run_capture("a = [1, 2, 3] ; remove $a 1");
+        match interp.variables.get("a") {
+            Some(Value::Stream(v)) => {
+                assert_eq!(v.len(), 2);
+                assert_eq!(v[0], Value::Int(1));
+                assert_eq!(v[1], Value::Int(3));
+            }
+            other => panic!("expected stream, got {:?}", other),
+        }
+    }
+
+    #[test]
+    fn test_remove_map() {
+        let (interp, _, _) = run_capture(r#"m = {a: 1, b: 2, c: 3} ; remove $m "b""#);
+        match interp.variables.get("m") {
+            Some(Value::Map(entries)) => {
+                assert_eq!(entries.len(), 2);
+                assert!(entries.iter().all(|(k, _)| k != "b"));
+            }
+            other => panic!("expected map, got {:?}", other),
+        }
+    }
+
+    // --- math builtins ---
+
+    #[test]
+    fn test_abs() {
+        let (interp, _, _) = run_capture("a = (abs -5) ; b = (abs 3)");
+        assert_eq!(interp.variables.get("a"), Some(&Value::Int(5)));
+        assert_eq!(interp.variables.get("b"), Some(&Value::Int(3)));
+    }
+
+    #[test]
+    fn test_min_max_two_args() {
+        let (interp, _, _) = run_capture("a = (min 3 7) ; b = (max 3 7)");
+        assert_eq!(interp.variables.get("a"), Some(&Value::Int(3)));
+        assert_eq!(interp.variables.get("b"), Some(&Value::Int(7)));
+    }
+
+    #[test]
+    fn test_min_max_stream() {
+        let (interp, _, _) = run_capture("a = (min [5, 1, 3]) ; b = (max [5, 1, 3])");
+        assert_eq!(interp.variables.get("a"), Some(&Value::Int(1)));
+        assert_eq!(interp.variables.get("b"), Some(&Value::Int(5)));
+    }
+
+    #[test]
+    fn test_floor_ceil_round() {
+        let (interp, _, _) = run_capture("a = (floor 3.7) ; b = (ceil 3.2) ; c = (round 3.5)");
+        assert_eq!(interp.variables.get("a"), Some(&Value::Int(3)));
+        assert_eq!(interp.variables.get("b"), Some(&Value::Int(4)));
+        assert_eq!(interp.variables.get("c"), Some(&Value::Int(4)));
+    }
+
+    #[test]
+    fn test_sqrt() {
+        let (interp, _, _) = run_capture("r = (sqrt 16)");
+        assert_eq!(interp.variables.get("r"), Some(&Value::Float(4.0)));
+    }
+
+    #[test]
+    fn test_sort() {
+        let (interp, _, _) = run_capture("r = (sort [3, 1, 2])");
+        match interp.variables.get("r") {
+            Some(Value::Stream(v)) => {
+                assert_eq!(v[0], Value::Int(1));
+                assert_eq!(v[1], Value::Int(2));
+                assert_eq!(v[2], Value::Int(3));
+            }
+            other => panic!("expected stream, got {:?}", other),
+        }
+    }
+
+    #[test]
+    fn test_reverse() {
+        let (interp, _, _) = run_capture("r = (reverse [1, 2, 3])");
+        match interp.variables.get("r") {
+            Some(Value::Stream(v)) => {
+                assert_eq!(v[0], Value::Int(3));
+                assert_eq!(v[1], Value::Int(2));
+                assert_eq!(v[2], Value::Int(1));
+            }
+            other => panic!("expected stream, got {:?}", other),
+        }
+    }
+
+    #[test]
+    fn test_reverse_string() {
+        let (interp, _, _) = run_capture(r#"r = (reverse "hello")"#);
+        assert_eq!(interp.variables.get("r"), Some(&Value::Str("olleh".into())));
+    }
+
+    #[test]
+    fn test_sort_strings() {
+        let (interp, _, _) = run_capture(r#"r = (sort ["banana", "apple", "cherry"])"#);
+        match interp.variables.get("r") {
+            Some(Value::Stream(v)) => {
+                assert_eq!(v[0], Value::Str("apple".into()));
+                assert_eq!(v[1], Value::Str("banana".into()));
+                assert_eq!(v[2], Value::Str("cherry".into()));
+            }
+            other => panic!("expected stream, got {:?}", other),
+        }
     }
 }
