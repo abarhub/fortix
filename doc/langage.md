@@ -146,6 +146,23 @@ while ($x > 0) {
 }
 ```
 
+### break / continue
+
+`break` sort de la boucle courante, `continue` passe à l'itération suivante. Fonctionnent dans `for`, `while` et `each`.
+
+```sh
+for i in (1..10) {
+    if ($i == 5) { break }
+    echo $i                # 1, 2, 3, 4
+}
+
+sum = 0
+for i in (1..5) {
+    if ($i == 3) { continue }
+    sum = ($sum + $i)      # 1 + 2 + 4 + 5 = 12
+}
+```
+
 ## Fonctions
 
 ### Déclaration
@@ -194,6 +211,35 @@ r = (fact 5)   # r = 120
 ```
 
 `return` interrompt aussi les boucles `for` et `while` à l'intérieur d'une fonction.
+
+### Closures (fonctions anonymes)
+
+Les closures sont des fonctions sans nom, créées avec `fn(params) { body }` et assignables à une variable :
+
+```sh
+double = fn(x) { return ($x * 2) }
+(double 5)      # 10
+
+# Passage en argument
+fn apply(f x) {
+    return (f $x)
+}
+r = (apply $double 7)   # 14
+
+# typeof
+(typeof $double)        # "fonction"
+```
+
+Les closures sont appelées comme des fonctions normales, par leur nom de variable (sans `$`) en contexte expression ou commande.
+
+## Commentaires
+
+Les lignes commençant par `#` sont ignorées. `#` peut aussi apparaître en fin de ligne :
+
+```sh
+# Ceci est un commentaire
+x = 42   # commentaire en fin de ligne
+```
 
 ## Ranges
 
@@ -591,7 +637,11 @@ map          = '{' (CLÉ ':' expr (',' CLÉ ':' expr)*)? '}'
 postfix      = primaire ('[' expr ']')*
 fn           = 'fn' NOM '(' params ')' bloc
 native       = 'native' NOM '(' params ')'
+closure      = 'fn' '(' params ')' bloc
 return       = 'return' expression?
+break        = 'break'
+continue     = 'continue'
+commentaire  = '#' .*
 if           = 'if' condition bloc ('else' (if | bloc))?
 for          = 'for' IDENT 'in' range bloc
 while        = 'while' condition bloc

@@ -32,6 +32,8 @@ pub enum Stmt {
         name: String,
         params: Vec<String>,
     },
+    Break,
+    Continue,
 }
 
 #[derive(Debug, Clone)]
@@ -101,6 +103,10 @@ pub enum Expr {
     Index {
         expr: Box<Expr>,
         index: Box<Expr>,
+    },
+    Closure {
+        params: Vec<String>,
+        body: Block,
     },
 }
 

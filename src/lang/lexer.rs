@@ -284,6 +284,8 @@ impl Lexer {
             "fn" => Token::Fn,
             "return" => Token::Return,
             "native" => Token::Native,
+            "break" => Token::Break,
+            "continue" => Token::Continue,
             _ => fallback(word.to_string()),
         }
     }

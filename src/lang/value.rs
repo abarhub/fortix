@@ -1,6 +1,7 @@
 use std::fmt;
+use super::ast::Block;
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone)]
 pub enum Value {
     Int(i64),
     Float(f64),
@@ -8,6 +9,25 @@ pub enum Value {
     Bool(bool),
     Stream(Vec<Value>),
     Map(Vec<(String, Value)>),
+    Fn {
+        params: Vec<String>,
+        body: Block,
+    },
+}
+
+impl PartialEq for Value {
+    fn eq(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Value::Int(a), Value::Int(b)) => a == b,
+            (Value::Float(a), Value::Float(b)) => a == b,
+            (Value::Str(a), Value::Str(b)) => a == b,
+            (Value::Bool(a), Value::Bool(b)) => a == b,
+            (Value::Stream(a), Value::Stream(b)) => a == b,
+            (Value::Map(a), Value::Map(b)) => a == b,
+            (Value::Fn { .. }, Value::Fn { .. }) => false,
+            _ => false,
+        }
+    }
 }
 
 impl fmt::Display for Value {
@@ -28,6 +48,7 @@ impl fmt::Display for Value {
                     .collect();
                 write!(f, "{{{}}}", items.join(", "))
             }
+            Value::Fn { params, .. } => write!(f, "<fn({})>", params.join(" ")),
         }
     }
 }
@@ -41,6 +62,7 @@ impl Value {
             Value::Str(s) => !s.is_empty(),
             Value::Stream(v) => !v.is_empty(),
             Value::Map(entries) => !entries.is_empty(),
+            Value::Fn { .. } => true,
         }
     }
 
@@ -54,6 +76,7 @@ impl Value {
                 .map_err(|_| format!("impossible de convertir '{}' en entier", s)),
             Value::Stream(_) => Err("impossible de convertir un flux en entier".to_string()),
             Value::Map(_) => Err("impossible de convertir une map en entier".to_string()),
+            Value::Fn { .. } => Err("impossible de convertir une fonction en entier".to_string()),
         }
     }
 
@@ -164,6 +187,7 @@ impl Value {
             Value::Bool(_) => "booléen",
             Value::Stream(_) => "flux",
             Value::Map(_) => "map",
+            Value::Fn { .. } => "fonction",
         }
     }
 }

@@ -62,6 +62,8 @@ impl Parser {
             Token::Fn => self.parse_fn_def(),
             Token::Native => self.parse_native_def(),
             Token::Return => self.parse_return(),
+            Token::Break => { self.advance(); Ok(Stmt::Break) }
+            Token::Continue => { self.advance(); Ok(Stmt::Continue) }
             _ => {
                 if self.is_assign() {
                     self.parse_assign()
@@ -159,6 +161,21 @@ impl Parser {
                 }
                 self.expect(&Token::RBrace)?;
                 Ok(Expr::MapLiteral(entries))
+            }
+            Token::Fn => {
+                self.advance(); // consume 'fn'
+                self.expect(&Token::LParen)?;
+                let mut params = Vec::new();
+                while *self.peek() != Token::RParen {
+                    match self.advance() {
+                        Token::Ident(p) | Token::Word(p) => params.push(p),
+                        Token::Eof => return Err("')' attendu dans la liste des paramètres".to_string()),
+                        t => return Err(format!("nom de paramètre attendu, obtenu {:?}", t)),
+                    }
+                }
+                self.expect(&Token::RParen)?;
+                let body = self.parse_block()?;
+                Ok(Expr::Closure { params, body })
             }
             Token::Word(w) => {
                 self.advance();
@@ -446,6 +463,8 @@ impl Parser {
                 Token::Fn => { self.advance(); args.push(Arg::Word("fn".into())); }
                 Token::Native => { self.advance(); args.push(Arg::Word("native".into())); }
                 Token::Return => { self.advance(); args.push(Arg::Word("return".into())); }
+                Token::Break => { self.advance(); args.push(Arg::Word("break".into())); }
+                Token::Continue => { self.advance(); args.push(Arg::Word("continue".into())); }
                 Token::LParen => {
                     self.advance();
                     let expr = self.parse_expr()?;
@@ -683,6 +702,21 @@ impl Parser {
                 self.expect(&Token::RBrace)?;
                 Ok(Expr::MapLiteral(entries))
             }
+            Token::Fn => {
+                self.advance(); // consume 'fn'
+                self.expect(&Token::LParen)?;
+                let mut params = Vec::new();
+                while *self.peek() != Token::RParen {
+                    match self.advance() {
+                        Token::Ident(p) | Token::Word(p) => params.push(p),
+                        Token::Eof => return Err("')' attendu dans la liste des paramètres".to_string()),
+                        t => return Err(format!("nom de paramètre attendu, obtenu {:?}", t)),
+                    }
+                }
+                self.expect(&Token::RParen)?;
+                let body = self.parse_block()?;
+                Ok(Expr::Closure { params, body })
+            }
             Token::Ident(name) => {
                 self.advance();
                 let mut args = Vec::new();
@@ -692,7 +726,7 @@ impl Parser {
                         | Token::InterpStr(_) | Token::Var(_) | Token::True
                         | Token::False | Token::LParen | Token::Ident(_)
                         | Token::Minus | Token::Not | Token::LBracket
-                        | Token::LBrace => {
+                        | Token::LBrace | Token::Fn => {
                             args.push(self.parse_unary()?);
                         }
                         _ => break,

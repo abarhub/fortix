@@ -29,6 +29,8 @@ pub enum Token {
     Fn,
     Return,
     Native,
+    Break,
+    Continue,
 
     // Operators
     Plus,

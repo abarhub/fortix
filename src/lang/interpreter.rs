@@ -54,6 +54,8 @@ pub struct Interpreter {
     pub should_exit: bool,
     returning: bool,
     return_value: Option<Value>,
+    break_flag: bool,
+    continue_flag: bool,
     capturing: bool,
     captured_output: String,
 }
@@ -70,6 +72,8 @@ impl Interpreter {
             should_exit: false,
             returning: false,
             return_value: None,
+            break_flag: false,
+            continue_flag: false,
             capturing: false,
             captured_output: String::new(),
         };
@@ -130,7 +134,7 @@ impl Interpreter {
     ) {
         for stmt in block {
             self.exec_stmt(stmt, fs, cwd, disk_path, password);
-            if self.should_exit || self.returning {
+            if self.should_exit || self.returning || self.break_flag || self.continue_flag {
                 break;
             }
         }
@@ -215,6 +219,14 @@ impl Interpreter {
                 for i in from_val..=to_val {
                     self.variables.insert(var.clone(), Value::Int(i));
                     self.exec_block(body, fs, cwd, disk_path, password);
+                    if self.continue_flag {
+                        self.continue_flag = false;
+                        continue;
+                    }
+                    if self.break_flag {
+                        self.break_flag = false;
+                        break;
+                    }
                     if self.should_exit || self.returning {
                         break;
                     }
@@ -235,6 +247,14 @@ impl Interpreter {
                         }
                     }
                     self.exec_block(body, fs, cwd, disk_path, password);
+                    if self.continue_flag {
+                        self.continue_flag = false;
+                        continue;
+                    }
+                    if self.break_flag {
+                        self.break_flag = false;
+                        break;
+                    }
                     if self.should_exit || self.returning {
                         break;
                     }
@@ -252,6 +272,14 @@ impl Interpreter {
                 String::new()
             }
             Stmt::NativeDef { .. } => String::new(),
+            Stmt::Break => {
+                self.break_flag = true;
+                String::new()
+            }
+            Stmt::Continue => {
+                self.continue_flag = true;
+                String::new()
+            }
             Stmt::Return(expr) => {
                 if let Some(e) = expr {
                     match self.eval_expr(e, fs, cwd, disk_path, password) {
@@ -354,7 +382,15 @@ impl Interpreter {
                             outputs.push(Value::Str(line.to_string()));
                         }
                     }
-                    if self.should_exit {
+                    if self.continue_flag {
+                        self.continue_flag = false;
+                        continue;
+                    }
+                    if self.break_flag {
+                        self.break_flag = false;
+                        break;
+                    }
+                    if self.should_exit || self.returning {
                         break;
                     }
                 }
@@ -545,6 +581,16 @@ impl Interpreter {
             };
         }
 
+        // closure stored in variable
+        if !cmd.name.contains(':') {
+            if let Some(Value::Fn { params, body }) = self.variables.get(&cmd.name).cloned() {
+                return match self.call_closure(&params, &body, arg_values, fs, cwd, disk_path, password) {
+                    Ok(val) => format!("{}\n", val),
+                    Err(e) => { eprintln!("erreur: {}", e); String::new() }
+                };
+            }
+        }
+
         if let Some(result) = Self::call_builtin(&cmd.name, arg_values.clone()) {
             return match result {
                 Ok(val) => format!("{}\n", val),
@@ -720,6 +766,45 @@ impl Interpreter {
         (output, ret)
     }
 
+    fn call_closure(
+        &mut self,
+        params: &[String],
+        body: &Block,
+        args: Vec<Value>,
+        fs: &mut Filesystem,
+        cwd: &mut String,
+        disk_path: &str,
+        password: &str,
+    ) -> Result<Value, String> {
+        let saved: Vec<(String, Option<Value>)> = params
+            .iter()
+            .map(|p| (p.clone(), self.variables.get(p).cloned()))
+            .collect();
+
+        for (i, param) in params.iter().enumerate() {
+            let val = args.get(i).cloned().unwrap_or(Value::Str(String::new()));
+            self.variables.insert(param.clone(), val);
+        }
+
+        let output = self.exec_block_capture(body, fs, cwd, disk_path, password);
+
+        let ret = self.return_value.take();
+        self.returning = false;
+
+        for (name, val) in saved {
+            match val {
+                Some(v) => { self.variables.insert(name, v); }
+                None => { self.variables.remove(&name); }
+            }
+        }
+
+        match ret {
+            Some(val) => Ok(val),
+            None if !output.is_empty() => Ok(Value::Str(output.trim_end_matches('\n').to_string())),
+            None => Ok(Value::Str(String::new())),
+        }
+    }
+
     // --- expression evaluation ---
 
     fn eval_expr(
@@ -809,6 +894,12 @@ impl Interpreter {
                         None => Ok(Value::Str(String::new())),
                     };
                 }
+                // closure stored in variable
+                if !name.contains(':') {
+                    if let Some(Value::Fn { params, body }) = self.variables.get(name).cloned() {
+                        return self.call_closure(&params, &body, arg_values, fs, cwd, disk_path, password);
+                    }
+                }
                 if let Some(result) = Self::call_builtin(name, arg_values.clone()) {
                     return result;
                 }
@@ -871,6 +962,9 @@ impl Interpreter {
                     }
                     _ => Err(format!("indexation non supportée: {}[{}]", collection.type_name(), idx.type_name())),
                 }
+            }
+            Expr::Closure { params, body } => {
+                Ok(Value::Fn { params: params.clone(), body: body.clone() })
             }
         }
     }
@@ -1914,5 +2008,65 @@ mod tests {
     fn test_native_decl_map_keys() {
         let (interp, _, _) = run_capture(r#"a = (map:keys {x: 1, y: 2})"#);
         assert_eq!(interp.variables.get("a"), Some(&Value::Stream(vec![Value::Str("x".into()), Value::Str("y".into())])));
+    }
+
+    #[test]
+    fn test_break_in_for() {
+        let (interp, _, _) = run_capture("sum = 0 ; for i in (1..10) { if ($i == 4) { break } ; sum = ($sum + $i) }");
+        assert_eq!(interp.variables.get("sum"), Some(&Value::Int(6)));
+    }
+
+    #[test]
+    fn test_continue_in_for() {
+        let (interp, _, _) = run_capture("sum = 0 ; for i in (1..5) { if ($i == 3) { continue } ; sum = ($sum + $i) }");
+        assert_eq!(interp.variables.get("sum"), Some(&Value::Int(12)));
+    }
+
+    #[test]
+    fn test_break_in_while() {
+        let (interp, _, _) = run_capture("i = 0 ; while (true) { i = ($i + 1) ; if ($i == 5) { break } }");
+        assert_eq!(interp.variables.get("i"), Some(&Value::Int(5)));
+    }
+
+    #[test]
+    fn test_continue_in_while() {
+        let (interp, _, _) = run_capture("sum = 0 ; i = 0 ; while ($i < 5) { i = ($i + 1) ; if ($i == 3) { continue } ; sum = ($sum + $i) }");
+        assert_eq!(interp.variables.get("sum"), Some(&Value::Int(12)));
+    }
+
+    #[test]
+    fn test_closure_basic() {
+        let (interp, _, _) = run_capture("double = fn(x) { return ($x * 2) } ; r = (double 5)");
+        assert_eq!(interp.variables.get("r"), Some(&Value::Int(10)));
+    }
+
+    #[test]
+    fn test_closure_no_return() {
+        let (_, out) = run_with_output("greet = fn(name) { echo \"hello $name\" } ; greet world");
+        assert_eq!(out.trim(), "hello world");
+    }
+
+    #[test]
+    fn test_closure_as_argument() {
+        let (interp, _, _) = run_capture("fn apply(f x) { return (f $x) } ; double = fn(x) { return ($x * 2) } ; r = (apply $double 7)");
+        assert_eq!(interp.variables.get("r"), Some(&Value::Int(14)));
+    }
+
+    #[test]
+    fn test_typeof_closure() {
+        let (interp, _, _) = run_capture("f = fn(x) { return $x } ; t = (typeof $f)");
+        assert_eq!(interp.variables.get("t"), Some(&Value::Str("fonction".into())));
+    }
+
+    #[test]
+    fn test_comment_inline() {
+        let (interp, _, _) = run_capture("x = 42 # this is a comment");
+        assert_eq!(interp.variables.get("x"), Some(&Value::Int(42)));
+    }
+
+    #[test]
+    fn test_comment_full_line() {
+        let (interp, _, _) = run_capture("# full line comment\nx = 10");
+        assert_eq!(interp.variables.get("x"), Some(&Value::Int(10)));
     }
 }
