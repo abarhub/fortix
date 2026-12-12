@@ -1,3 +1,12 @@
+native min(a b)
+native max(a b)
+native floor(x)
+native ceil(x)
+native round(x)
+native sqrt(x)
+native sort(arr)
+native reverse(arr)
+
 fn abs(x) {
     if ($x < 0) { return (0 - $x) }
     return $x

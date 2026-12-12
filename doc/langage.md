@@ -590,6 +590,7 @@ tableau      = '[' (expr (',' expr)*)? ']'
 map          = '{' (CLÉ ':' expr (',' CLÉ ':' expr)*)? '}'
 postfix      = primaire ('[' expr ']')*
 fn           = 'fn' NOM '(' params ')' bloc
+native       = 'native' NOM '(' params ')'
 return       = 'return' expression?
 if           = 'if' condition bloc ('else' (if | bloc))?
 for          = 'for' IDENT 'in' range bloc
@@ -603,7 +604,23 @@ NOM          = IDENT | IDENT ':' IDENT    # namespaced
 Certaines fonctions sont implémentées en script pocshell et embarquées dans l'exécutable. Elles sont chargées automatiquement au démarrage et accessibles par leur nom court ou namespacé.
 
 Fichiers sources :
-- `src/stdlib/math.psh` : `abs`
-- `src/stdlib/str.psh` : `starts_with`, `ends_with`
+- `src/stdlib/math.psh` : `abs` + déclarations natives (min, max, floor, ceil, round, sqrt, sort, reverse)
+- `src/stdlib/str.psh` : `starts_with`, `ends_with` + déclarations natives (trim, upper, lower, contains, replace, substr, split, join)
+- `src/stdlib/map.psh` : déclarations natives (keys, values, has_key)
+
+### Déclarations `native`
+
+Les fichiers `.psh` peuvent déclarer les fonctions implémentées en Rust avec le mot-clé `native`. Cela sert de documentation des signatures sans définir de corps :
+
+```sh
+native trim(s)
+native split(s delim)
+
+fn starts_with(s prefix) {
+    return ((substr $s 0 (len $prefix)) == $prefix)
+}
+```
+
+Les déclarations `native` sont ignorées à l'exécution — elles existent pour que chaque fichier `.psh` documente l'ensemble des fonctions de son namespace.
 
 Les fonctions stdlib peuvent être masquées par des fonctions utilisateur de même nom. Dans ce cas, la version namespacée (`math:abs`, `str:starts_with`) reste accessible.

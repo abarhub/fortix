@@ -60,6 +60,7 @@ impl Parser {
             Token::For => self.parse_for(),
             Token::While => self.parse_while(),
             Token::Fn => self.parse_fn_def(),
+            Token::Native => self.parse_native_def(),
             Token::Return => self.parse_return(),
             _ => {
                 if self.is_assign() {
@@ -245,6 +246,25 @@ impl Parser {
         Ok(Stmt::FnDef { name, params, body })
     }
 
+    fn parse_native_def(&mut self) -> Result<Stmt, String> {
+        self.advance(); // consume 'native'
+        let name = match self.advance() {
+            Token::Word(w) | Token::Ident(w) => w,
+            t => return Err(format!("nom de fonction attendu après 'native', obtenu {:?}", t)),
+        };
+        self.expect(&Token::LParen)?;
+        let mut params = Vec::new();
+        while *self.peek() != Token::RParen {
+            match self.advance() {
+                Token::Ident(p) | Token::Word(p) => params.push(p),
+                Token::Eof => return Err("')' attendu dans la liste des paramètres".to_string()),
+                t => return Err(format!("nom de paramètre attendu, obtenu {:?}", t)),
+            }
+        }
+        self.expect(&Token::RParen)?;
+        Ok(Stmt::NativeDef { name, params })
+    }
+
     fn parse_return(&mut self) -> Result<Stmt, String> {
         self.advance(); // consume 'return'
         match self.peek() {
@@ -424,6 +444,7 @@ impl Parser {
                 Token::Map => { self.advance(); args.push(Arg::Word("map".into())); }
                 Token::Count => { self.advance(); args.push(Arg::Word("count".into())); }
                 Token::Fn => { self.advance(); args.push(Arg::Word("fn".into())); }
+                Token::Native => { self.advance(); args.push(Arg::Word("native".into())); }
                 Token::Return => { self.advance(); args.push(Arg::Word("return".into())); }
                 Token::LParen => {
                     self.advance();

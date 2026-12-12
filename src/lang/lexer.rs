@@ -283,6 +283,7 @@ impl Lexer {
             "count" => Token::Count,
             "fn" => Token::Fn,
             "return" => Token::Return,
+            "native" => Token::Native,
             _ => fallback(word.to_string()),
         }
     }

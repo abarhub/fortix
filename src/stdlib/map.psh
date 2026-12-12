@@ -1,0 +1,3 @@
+native keys(m)
+native values(m)
+native has_key(m key)

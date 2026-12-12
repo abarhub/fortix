@@ -28,6 +28,7 @@ pub enum Token {
     Count,
     Fn,
     Return,
+    Native,
 
     // Operators
     Plus,

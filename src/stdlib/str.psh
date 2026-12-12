@@ -1,3 +1,12 @@
+native trim(s)
+native upper(s)
+native lower(s)
+native contains(s needle)
+native replace(s old new)
+native substr(s start len)
+native split(s delim)
+native join(arr delim)
+
 fn starts_with(s prefix) {
     return ((substr $s 0 (len $prefix)) == $prefix)
 }

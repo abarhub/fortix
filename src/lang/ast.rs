@@ -28,6 +28,10 @@ pub enum Stmt {
         body: Block,
     },
     Return(Option<Expr>),
+    NativeDef {
+        name: String,
+        params: Vec<String>,
+    },
 }
 
 #[derive(Debug, Clone)]

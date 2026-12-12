@@ -60,6 +60,7 @@ pub struct Interpreter {
 
 const STDLIB_MATH: &str = include_str!("../stdlib/math.psh");
 const STDLIB_STR: &str = include_str!("../stdlib/str.psh");
+const STDLIB_MAP: &str = include_str!("../stdlib/map.psh");
 
 impl Interpreter {
     pub fn new() -> Self {
@@ -79,6 +80,7 @@ impl Interpreter {
     fn load_stdlib(&mut self) {
         self.load_stdlib_module("math", STDLIB_MATH);
         self.load_stdlib_module("str", STDLIB_STR);
+        self.load_stdlib_module("map", STDLIB_MAP);
     }
 
     fn load_stdlib_module(&mut self, namespace: &str, source: &str) {
@@ -249,6 +251,7 @@ impl Interpreter {
                 );
                 String::new()
             }
+            Stmt::NativeDef { .. } => String::new(),
             Stmt::Return(expr) => {
                 if let Some(e) = expr {
                     match self.eval_expr(e, fs, cwd, disk_path, password) {
@@ -1899,5 +1902,17 @@ mod tests {
     fn test_stdlib_abs_command() {
         let (_, out) = run_with_output("math:abs -5");
         assert_eq!(out.trim(), "5");
+    }
+
+    #[test]
+    fn test_native_decl_parsed() {
+        let (interp, _, _) = run_capture("a = (trim \"  hi  \")");
+        assert_eq!(interp.variables.get("a"), Some(&Value::Str("hi".into())));
+    }
+
+    #[test]
+    fn test_native_decl_map_keys() {
+        let (interp, _, _) = run_capture(r#"a = (map:keys {x: 1, y: 2})"#);
+        assert_eq!(interp.variables.get("a"), Some(&Value::Stream(vec![Value::Str("x".into()), Value::Str("y".into())])));
     }
 }
