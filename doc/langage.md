@@ -353,6 +353,30 @@ echo "hello world" | cat
 
 La sortie d'une commande est passée en entrée à la suivante.
 
+### Pipeline + fonctions
+
+Quand une commande dans un pipeline correspond à une fonction (utilisateur, stdlib ou builtin), le flux d'entrée est automatiquement injecté comme premier argument. Cela permet d'utiliser les fonctions de liste directement dans les pipelines :
+
+```sh
+[1, 2, 3, 4, 5] | head 3       # → 1, 2, 3
+[1, 2, 3, 4, 5] | tail 2       # → 4, 5
+[1, 2, 3, 4, 5] | sum          # → 15
+[10, 20, 30] | first            # → 10
+[10, 20, 30] | last             # → 30
+[1, 2, 3] | wc                  # → 3
+[[1, 2], [3, 4]] | flatten      # → 1, 2, 3, 4
+```
+
+Le premier step du pipeline accepte des tableaux (`[...]`), des expressions entre parenthèses (`(1..10)`) ou des variables (`$arr`) :
+
+```sh
+(1..10) | where ($it > 5) | sum           # → 40
+(1..20) | where ($it % 2 == 0) | head 3   # → 2, 4, 6
+$data | sort | reverse                     # tri décroissant
+```
+
+Les builtins `sort`, `reverse`, `len` et les fonctions utilisateur fonctionnent aussi dans les pipelines.
+
 ### Redirection
 
 ```sh

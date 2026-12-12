@@ -415,6 +415,14 @@ impl Parser {
                 self.expect(&Token::RParen)?;
                 Ok(PipeStep::Expr(expr))
             }
+            Token::LBracket if is_first => {
+                let expr = self.parse_expr()?;
+                Ok(PipeStep::Expr(expr))
+            }
+            Token::Var(_) if is_first => {
+                let expr = self.parse_expr()?;
+                Ok(PipeStep::Expr(expr))
+            }
             _ => Ok(PipeStep::Command(self.parse_command()?)),
         }
     }

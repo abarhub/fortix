@@ -25,6 +25,21 @@ impl PipeData {
         }
     }
 
+    fn to_value(&self) -> Option<Value> {
+        match self {
+            PipeData::Stream(v) => Some(Value::Stream(v.clone())),
+            PipeData::Text(s) if !s.is_empty() => {
+                let lines: Vec<Value> = s
+                    .split('\n')
+                    .filter(|l| !l.is_empty())
+                    .map(|l| Value::Str(l.to_string()))
+                    .collect();
+                Some(Value::Stream(lines))
+            }
+            _ => None,
+        }
+    }
+
     fn to_text(&self) -> String {
         match self {
             PipeData::Text(s) => s.clone(),
@@ -354,9 +369,21 @@ impl Interpreter {
     ) -> PipeData {
         match step {
             PipeStep::Command(cmd) => {
+                let pipe_value = input.to_value();
+                if let Some(pv) = &pipe_value {
+                    if let Some(result) = self.try_call_fn_pipe(cmd, pv.clone(), fs, cwd, disk_path, password) {
+                        return match result {
+                            Value::Stream(v) => PipeData::Stream(v),
+                            other => PipeData::Text(format!("{}\n", other)),
+                        };
+                    }
+                }
                 let text_input = match &input {
                     PipeData::None => None,
-                    other => Some(other.to_text()),
+                    other => {
+                        let t = other.to_text();
+                        if t.is_empty() { None } else { Some(t) }
+                    }
                 };
                 let output =
                     self.exec_command(cmd, fs, cwd, disk_path, password, text_input.as_deref());
@@ -425,6 +452,59 @@ impl Interpreter {
                 PipeData::Text(format!("{}\n", stream.len()))
             }
         }
+    }
+
+    fn try_call_fn_pipe(
+        &mut self,
+        cmd: &Command,
+        pipe_input: Value,
+        fs: &mut Filesystem,
+        cwd: &mut String,
+        disk_path: &str,
+        password: &str,
+    ) -> Option<Value> {
+        let arg_values = self.resolve_args_as_values(&cmd.args, fs, cwd, disk_path, password);
+        let mut fn_args = vec![pipe_input];
+        fn_args.extend(arg_values);
+
+        let fn_name = if !cmd.name.contains(':') && self.functions.contains_key(&cmd.name) {
+            Some(cmd.name.clone())
+        } else if self.functions.contains_key(&cmd.name) {
+            Some(cmd.name.clone())
+        } else if !cmd.name.contains(':') {
+            self.find_stdlib_fn(&cmd.name)
+        } else {
+            None
+        };
+
+        if let Some(name) = fn_name {
+            let (output, ret) = self.call_fn(&name, fn_args, fs, cwd, disk_path, password);
+            return Some(if let Some(val) = ret {
+                val
+            } else if !output.is_empty() {
+                Value::Str(output)
+            } else {
+                Value::Stream(vec![])
+            });
+        }
+
+        if !cmd.name.contains(':') {
+            if let Some(Value::Fn { params, body }) = self.variables.get(&cmd.name).cloned() {
+                return match self.call_closure(&params, &body, fn_args, fs, cwd, disk_path, password) {
+                    Ok(val) => Some(val),
+                    Err(e) => { eprintln!("erreur: {}", e); Some(Value::Stream(vec![])) }
+                };
+            }
+        }
+
+        if let Some(result) = Self::call_builtin(&cmd.name, fn_args) {
+            return Some(match result {
+                Ok(val) => val,
+                Err(e) => { eprintln!("erreur: {}", e); Value::Stream(vec![]) }
+            });
+        }
+
+        None
     }
 
     fn resolve_redirect_target(&self, target: &str) -> String {
@@ -2353,5 +2433,65 @@ mod tests {
         let data = fs.read_file_data(ino);
         assert_eq!(String::from_utf8_lossy(&data), "a\nb\n");
         std::fs::remove_file(&path).ok();
+    }
+
+    #[test]
+    fn test_pipe_head() {
+        let (_, out) = run_with_output("[1, 2, 3, 4, 5] | head 3");
+        assert_eq!(out.trim(), "1\n2\n3");
+    }
+
+    #[test]
+    fn test_pipe_tail() {
+        let (_, out) = run_with_output("[1, 2, 3, 4, 5] | tail 3");
+        assert_eq!(out.trim(), "3\n4\n5");
+    }
+
+    #[test]
+    fn test_pipe_sum() {
+        let (_, out) = run_with_output("[1, 2, 3, 4, 5] | sum");
+        assert_eq!(out.trim(), "15");
+    }
+
+    #[test]
+    fn test_pipe_wc() {
+        let (_, out) = run_with_output("[1, 2, 3] | wc");
+        assert_eq!(out.trim(), "3");
+    }
+
+    #[test]
+    fn test_pipe_first_last() {
+        let (_, out) = run_with_output("[10, 20, 30] | first");
+        assert_eq!(out.trim(), "10");
+    }
+
+    #[test]
+    fn test_pipe_chain() {
+        let (_, out) = run_with_output("(1..10) | where ($it > 5) | sum");
+        assert_eq!(out.trim(), "40");
+    }
+
+    #[test]
+    fn test_pipe_sort_reverse() {
+        let (_, out) = run_with_output("[3, 1, 2] | sort | reverse");
+        assert_eq!(out.trim(), "3\n2\n1");
+    }
+
+    #[test]
+    fn test_pipe_flatten() {
+        let (_, out) = run_with_output("[[1, 2], [3, 4]] | flatten");
+        assert_eq!(out.trim(), "1\n2\n3\n4");
+    }
+
+    #[test]
+    fn test_pipe_len() {
+        let (_, out) = run_with_output("[1, 2, 3, 4] | len");
+        assert_eq!(out.trim(), "4");
+    }
+
+    #[test]
+    fn test_pipe_where_head() {
+        let (_, out) = run_with_output("(1..20) | where ($it % 2 == 0) | head 3");
+        assert_eq!(out.trim(), "2\n4\n6");
     }
 }
