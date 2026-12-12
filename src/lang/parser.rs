@@ -4,11 +4,12 @@ use super::token::Token;
 pub struct Parser {
     tokens: Vec<Token>,
     pos: usize,
+    no_brace_primary: bool,
 }
 
 impl Parser {
     pub fn new(tokens: Vec<Token>) -> Self {
-        Parser { tokens, pos: 0 }
+        Parser { tokens, pos: 0, no_brace_primary: false }
     }
 
     fn peek(&self) -> &Token {
@@ -101,7 +102,7 @@ impl Parser {
             t => return Err(format!("opérateur attendu, obtenu {:?}", t)),
         };
         self.expect(&Token::Assign)?;
-        let value = self.parse_value_with_index()?;
+        let value = self.parse_expr()?;
         let bin_op = match op_str.as_str() {
             "+" => BinOp::Add,
             "-" => BinOp::Sub,
@@ -126,22 +127,8 @@ impl Parser {
             t => return Err(format!("nom de variable attendu, obtenu {:?}", t)),
         };
         self.expect(&Token::Assign)?;
-        let value = self.parse_value_with_index()?;
+        let value = self.parse_expr()?;
         Ok(Stmt::Assign { name, value })
-    }
-
-    fn parse_value_with_index(&mut self) -> Result<Expr, String> {
-        let mut expr = self.parse_value()?;
-        while *self.peek() == Token::LBracket {
-            self.advance();
-            let index = self.parse_expr()?;
-            self.expect(&Token::RBracket)?;
-            expr = Expr::Index {
-                expr: Box::new(expr),
-                index: Box::new(index),
-            };
-        }
-        Ok(expr)
     }
 
     fn parse_value(&mut self) -> Result<Expr, String> {
@@ -234,11 +221,17 @@ impl Parser {
 
     // --- control flow ---
 
+    fn parse_condition(&mut self) -> Result<Expr, String> {
+        let prev = self.no_brace_primary;
+        self.no_brace_primary = true;
+        let expr = self.parse_or()?;
+        self.no_brace_primary = prev;
+        Ok(expr)
+    }
+
     fn parse_if(&mut self) -> Result<Stmt, String> {
         self.advance(); // consume 'if'
-        self.expect(&Token::LParen)?;
-        let cond = self.parse_expr()?;
-        self.expect(&Token::RParen)?;
+        let cond = self.parse_condition()?;
         let then_block = self.parse_block()?;
 
         let else_block = if *self.peek() == Token::Else {
@@ -273,9 +266,7 @@ impl Parser {
 
     fn parse_while(&mut self) -> Result<Stmt, String> {
         self.advance(); // consume 'while'
-        self.expect(&Token::LParen)?;
-        let cond = self.parse_expr()?;
-        self.expect(&Token::RParen)?;
+        let cond = self.parse_condition()?;
         let body = self.parse_block()?;
         Ok(Stmt::While { cond, body })
     }
@@ -334,7 +325,7 @@ impl Parser {
                 Ok(Stmt::Return(None))
             }
             _ => {
-                let value = self.parse_value()?;
+                let value = self.parse_expr()?;
                 Ok(Stmt::Return(Some(value)))
             }
         }
@@ -371,8 +362,8 @@ impl Parser {
         }
 
         let redirect = match self.peek() {
-            Token::Gt | Token::Append => {
-                let append = *self.peek() == Token::Append;
+            Token::Arrow | Token::DArrow => {
+                let append = *self.peek() == Token::DArrow;
                 self.advance();
                 let target = match self.advance() {
                     Token::Word(w) | Token::Str(w) => w,
@@ -597,6 +588,8 @@ impl Parser {
             let op = match self.peek() {
                 Token::Plus => BinOp::Add,
                 Token::Minus => BinOp::Sub,
+                Token::Word(w) if w == "+" => BinOp::Add,
+                Token::Word(w) if w == "-" => BinOp::Sub,
                 _ => break,
             };
             self.advance();
@@ -617,6 +610,9 @@ impl Parser {
                 Token::Star => BinOp::Mul,
                 Token::Slash => BinOp::Div,
                 Token::Percent => BinOp::Mod,
+                Token::Word(w) if w == "*" => BinOp::Mul,
+                Token::Word(w) if w == "/" => BinOp::Div,
+                Token::Word(w) if w == "%" => BinOp::Mod,
                 _ => break,
             };
             self.advance();
@@ -630,16 +626,20 @@ impl Parser {
         Ok(left)
     }
 
+    fn is_minus(&self) -> bool {
+        matches!(self.peek(), Token::Minus) || matches!(self.peek(), Token::Word(w) if w == "-")
+    }
+
     fn parse_unary(&mut self) -> Result<Expr, String> {
+        if self.is_minus() {
+            self.advance();
+            let operand = self.parse_unary()?;
+            return Ok(Expr::UnaryOp {
+                op: UnaryOp::Neg,
+                operand: Box::new(operand),
+            });
+        }
         match self.peek() {
-            Token::Minus => {
-                self.advance();
-                let operand = self.parse_unary()?;
-                Ok(Expr::UnaryOp {
-                    op: UnaryOp::Neg,
-                    operand: Box::new(operand),
-                })
-            }
             Token::Not => {
                 self.advance();
                 let operand = self.parse_unary()?;
@@ -675,6 +675,11 @@ impl Parser {
 
     fn parse_primary(&mut self) -> Result<Expr, String> {
         match self.peek().clone() {
+            Token::Word(ref w) if !matches!(w.as_str(), "+" | "-" | "*" | "/" | "%") => {
+                let w = w.clone();
+                self.advance();
+                Ok(Expr::Str(w))
+            }
             Token::Int(n) => {
                 self.advance();
                 Ok(Expr::Int(n))
@@ -724,6 +729,9 @@ impl Parser {
                 }
                 self.expect(&Token::RBracket)?;
                 Ok(Expr::Array(elements))
+            }
+            Token::LBrace if self.no_brace_primary => {
+                Err(format!("expression attendue, obtenu {:?}", self.peek()))
             }
             Token::LBrace => {
                 self.advance();
@@ -848,7 +856,7 @@ mod tests {
 
     #[test]
     fn parse_redirect() {
-        let stmts = parse("echo hello > out.txt");
+        let stmts = parse("echo hello -> out.txt");
         match &stmts[0] {
             Stmt::Pipeline(p) => {
                 assert_eq!(p.steps.len(), 1);
@@ -1011,6 +1019,81 @@ mod tests {
                 assert!(matches!(p.steps[3], PipeStep::Count));
             }
             _ => panic!("expected pipeline"),
+        }
+    }
+
+    #[test]
+    fn parse_assign_implicit_add() {
+        let stmts = parse("x = $a + 1");
+        match &stmts[0] {
+            Stmt::Assign { name, value } => {
+                assert_eq!(name, "x");
+                assert!(matches!(value, Expr::BinOp { op: BinOp::Add, .. }));
+            }
+            _ => panic!("expected assign"),
+        }
+    }
+
+    #[test]
+    fn parse_if_no_parens() {
+        let stmts = parse("if $x > 5 { echo big }");
+        match &stmts[0] {
+            Stmt::If { cond, then_block, .. } => {
+                assert!(matches!(cond, Expr::BinOp { op: BinOp::Gt, .. }));
+                assert_eq!(then_block.len(), 1);
+            }
+            _ => panic!("expected if"),
+        }
+    }
+
+    #[test]
+    fn parse_while_no_parens() {
+        let stmts = parse("while $x > 0 { echo $x }");
+        match &stmts[0] {
+            Stmt::While { cond, body } => {
+                assert!(matches!(cond, Expr::BinOp { op: BinOp::Gt, .. }));
+                assert_eq!(body.len(), 1);
+            }
+            _ => panic!("expected while"),
+        }
+    }
+
+    #[test]
+    fn parse_redirect_arrow() {
+        let stmts = parse("echo hello -> out.txt");
+        match &stmts[0] {
+            Stmt::Pipeline(p) => {
+                assert!(p.redirect.is_some());
+                let r = p.redirect.as_ref().unwrap();
+                assert!(!r.append);
+                assert_eq!(r.target, "out.txt");
+            }
+            _ => panic!("expected pipeline"),
+        }
+    }
+
+    #[test]
+    fn parse_redirect_darrow() {
+        let stmts = parse("echo hello ->> out.txt");
+        match &stmts[0] {
+            Stmt::Pipeline(p) => {
+                assert!(p.redirect.is_some());
+                let r = p.redirect.as_ref().unwrap();
+                assert!(r.append);
+                assert_eq!(r.target, "out.txt");
+            }
+            _ => panic!("expected pipeline"),
+        }
+    }
+
+    #[test]
+    fn parse_if_with_fn_call_and_comparison() {
+        let stmts = parse("if (len $a) > 0 { echo ok }");
+        match &stmts[0] {
+            Stmt::If { cond, .. } => {
+                assert!(matches!(cond, Expr::BinOp { op: BinOp::Gt, .. }));
+            }
+            _ => panic!("expected if"),
         }
     }
 }

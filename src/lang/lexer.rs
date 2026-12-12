@@ -160,14 +160,7 @@ impl Lexer {
             }
             '>' => {
                 self.advance();
-                if self.paren_depth == 0 {
-                    if self.ch() == '>' {
-                        self.advance();
-                        Ok(Token::Append)
-                    } else {
-                        Ok(Token::Gt)
-                    }
-                } else if self.ch() == '=' {
+                if self.ch() == '=' {
                     self.advance();
                     Ok(Token::Ge)
                 } else {
@@ -181,6 +174,16 @@ impl Lexer {
                     Ok(Token::Le)
                 } else {
                     Ok(Token::Lt)
+                }
+            }
+            '-' if self.peek_ch() == '>' => {
+                self.advance(); // consume '-'
+                self.advance(); // consume '>'
+                if self.ch() == '>' {
+                    self.advance();
+                    Ok(Token::DArrow)
+                } else {
+                    Ok(Token::Arrow)
                 }
             }
             c if c.is_ascii_digit() => self.lex_number(),
@@ -449,7 +452,7 @@ mod tests {
     }
 
     #[test]
-    fn redirect_outside_parens() {
+    fn gt_outside_parens() {
         let tokens = lex("echo hello > file.txt");
         assert_eq!(
             tokens,
@@ -465,13 +468,28 @@ mod tests {
 
     #[test]
     fn append_redirect() {
-        let tokens = lex("echo data >> log.txt");
+        let tokens = lex("echo data ->> log.txt");
         assert_eq!(
             tokens,
             vec![
                 Token::Word("echo".into()),
                 Token::Word("data".into()),
-                Token::Append,
+                Token::DArrow,
+                Token::Word("log.txt".into()),
+                Token::Eof
+            ]
+        );
+    }
+
+    #[test]
+    fn simple_redirect() {
+        let tokens = lex("echo data -> log.txt");
+        assert_eq!(
+            tokens,
+            vec![
+                Token::Word("echo".into()),
+                Token::Word("data".into()),
+                Token::Arrow,
                 Token::Word("log.txt".into()),
                 Token::Eof
             ]

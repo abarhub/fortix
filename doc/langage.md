@@ -18,8 +18,12 @@ La promotion de type est automatique : un calcul mixte entier/décimal produit u
 ```sh
 name = "Alice"
 x = 42
-result = ($x + 10)
+result = $x + 10
+mixed = $a * 2 + $b
 ```
+
+Après `=` ou `+=`, les expressions arithmétiques et logiques sont écrites directement, sans parenthèses.
+Les parenthèses restent nécessaires pour les appels de fonction : `r = (len $arr)`.
 
 Accès avec `$` : `$name`, `$x`. L'interpolation fonctionne dans les chaînes à guillemets doubles : `"bonjour $name"`.
 
@@ -120,7 +124,7 @@ if ($x > 0 and $x < 100) { echo "dans l'intervalle" }
 ### if / else
 
 ```sh
-if ($x > 0) {
+if $x > 0 {
     echo "positif"
 } else {
     echo "négatif ou nul"
@@ -130,14 +134,16 @@ if ($x > 0) {
 Chaînage possible avec `else if` :
 
 ```sh
-if ($x > 0) {
+if $x > 0 {
     echo "positif"
-} else if ($x == 0) {
+} else if $x == 0 {
     echo "nul"
 } else {
     echo "négatif"
 }
 ```
+
+Les parenthèses autour de la condition sont optionnelles. On peut utiliser des appels de fonction dans la condition : `if (len $arr) > 0 { ... }`.
 
 ### for
 
@@ -170,9 +176,9 @@ for k in {a: 1, b: 2} {
 
 ```sh
 x = 10
-while ($x > 0) {
+while $x > 0 {
     echo $x
-    x = ($x - 1)
+    x = $x - 1
 }
 ```
 
@@ -182,14 +188,14 @@ while ($x > 0) {
 
 ```sh
 for i in (1..10) {
-    if ($i == 5) { break }
+    if $i == 5 { break }
     echo $i                # 1, 2, 3, 4
 }
 
 sum = 0
 for i in (1..5) {
-    if ($i == 3) { continue }
-    sum = ($sum + $i)      # 1 + 2 + 4 + 5 = 12
+    if $i == 3 { continue }
+    sum += $i              # 1 + 2 + 4 + 5 = 12
 }
 ```
 
@@ -203,7 +209,7 @@ fn greet(name) {
 }
 
 fn add(a b) {
-    return ($a + $b)
+    return $a + $b
 }
 ```
 
@@ -236,7 +242,7 @@ La sortie de la fonction est affichée. Si la fonction utilise `return`, la vale
 
 ```sh
 result = (add 3 5)
-total = ($x + (double $y))
+total = $x + (double $y)
 ```
 
 Dans les parenthèses, l'appel retourne une valeur typée (entier, décimal, etc.).
@@ -249,8 +255,8 @@ Les paramètres ont une portée locale : leur valeur est restaurée après l'app
 
 ```sh
 fn fact(n) {
-    if ($n <= 1) { return 1 }
-    return ($n * (fact ($n - 1)))
+    if $n <= 1 { return 1 }
+    return $n * (fact $n - 1)
 }
 r = (fact 5)   # r = 120
 ```
@@ -262,7 +268,7 @@ r = (fact 5)   # r = 120
 Les closures sont des fonctions sans nom, créées avec `fn(params) { body }` et assignables à une variable :
 
 ```sh
-double = fn(x) { return ($x * 2) }
+double = fn(x) { return $x * 2 }
 (double 5)      # 10
 
 # Passage en argument
@@ -350,11 +356,11 @@ La sortie d'une commande est passée en entrée à la suivante.
 ### Redirection
 
 ```sh
-echo "contenu" > /fichier.txt
-echo "ajout" >> /fichier.txt
+echo "contenu" -> /fichier.txt
+echo "ajout" ->> /fichier.txt
 ```
 
-`>` écrase le fichier, `>>` ajoute à la fin.
+`->` écrase le fichier, `->>` ajoute à la fin. L'opérateur `>` est réservé à la comparaison.
 
 ## Commandes shell intégrées
 
@@ -741,8 +747,9 @@ x = 1 ; y = 2 ; echo ($x + $y)
 
 ```
 instruction  = assignation | pipeline | if | for | while | fn | return
-assignation  = IDENT '=' valeur
+assignation  = IDENT '=' expr | IDENT ('+' | '-' | '*' | '/' | '%') '=' expr
 pipeline     = étape ('|' étape)* redirection?
+redirection  = '->' CIBLE | '->>' CIBLE
 étape        = commande | expression | each | where | map | count
 commande     = NOM arg*
 expression   = '(' expr ')'
@@ -754,13 +761,13 @@ fn           = 'fn' NOM '(' params ')' bloc
 native       = 'native' NOM '(' params ')'
 closure      = 'fn' '(' params ')' bloc
 params       = (IDENT ('=' valeur)?)*
-return       = 'return' expression?
+return       = 'return' expr?
 break        = 'break'
 continue     = 'continue'
 commentaire  = '#' .*
 if           = 'if' condition bloc ('else' (if | bloc))?
+condition    = expr                        # sans parenthèses obligatoires
 for          = 'for' IDENT 'in' valeur bloc
-assignation  = MOT '=' valeur | MOT ('+' | '-' | '*' | '/' | '%') '=' valeur
 while        = 'while' condition bloc
 bloc         = '{' instruction* '}'
 NOM          = IDENT | IDENT ':' IDENT    # namespaced

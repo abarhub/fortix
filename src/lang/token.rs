@@ -58,7 +58,8 @@ pub enum Token {
     Pipe,
     Semi,
     DotDot,
-    Append,
+    Arrow,
+    DArrow,
 
     Newline,
     Eof,

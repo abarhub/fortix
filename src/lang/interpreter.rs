@@ -1388,7 +1388,7 @@ mod tests {
         let mut interp = Interpreter::new();
         let mut fs = Filesystem::create();
         let mut cwd = String::from("/");
-        let tokens = Lexer::new(r#"echo "hello world" > test.txt"#).tokenize().unwrap();
+        let tokens = Lexer::new(r#"echo "hello world" -> test.txt"#).tokenize().unwrap();
         let stmts = Parser::new(tokens).parse_program().unwrap();
         interp.exec(&stmts, &mut fs, &mut cwd, path_str, "test");
         let ino = fs.find("/test.txt").expect("file should exist");
@@ -1478,7 +1478,7 @@ mod tests {
         let mut interp = Interpreter::new();
         let mut fs = Filesystem::create();
         let mut cwd = String::from("/");
-        let tokens = Lexer::new("(1..10) | where ($it % 2 == 0) | count > /count.txt")
+        let tokens = Lexer::new("(1..10) | where ($it % 2 == 0) | count -> /count.txt")
             .tokenize()
             .unwrap();
         let stmts = Parser::new(tokens).parse_program().unwrap();
@@ -2267,5 +2267,91 @@ mod tests {
     fn test_head_shortname() {
         let (interp, _, _) = run_capture("a = (head [1, 2, 3, 4, 5] 2)");
         assert_eq!(interp.variables.get("a"), Some(&Value::Stream(vec![Value::Int(1), Value::Int(2)])));
+    }
+
+    #[test]
+    fn test_assign_implicit_expr() {
+        let (interp, _, _) = run_capture("a = 3 ; b = $a + 2");
+        assert_eq!(interp.variables.get("b"), Some(&Value::Int(5)));
+    }
+
+    #[test]
+    fn test_assign_implicit_mul() {
+        let (interp, _, _) = run_capture("x = 4 ; y = $x * 3 + 1");
+        assert_eq!(interp.variables.get("y"), Some(&Value::Int(13)));
+    }
+
+    #[test]
+    fn test_assign_implicit_comparison() {
+        let (interp, _, _) = run_capture("x = 10 ; b = $x > 5");
+        assert_eq!(interp.variables.get("b"), Some(&Value::Bool(true)));
+    }
+
+    #[test]
+    fn test_if_no_parens() {
+        let (interp, _, _) = run_capture("x = 10 ; if $x > 5 { r = true } else { r = false }");
+        assert_eq!(interp.variables.get("r"), Some(&Value::Bool(true)));
+    }
+
+    #[test]
+    fn test_if_no_parens_false() {
+        let (interp, _, _) = run_capture("x = 2 ; if $x > 5 { r = true } else { r = false }");
+        assert_eq!(interp.variables.get("r"), Some(&Value::Bool(false)));
+    }
+
+    #[test]
+    fn test_while_no_parens() {
+        let (interp, _, _) = run_capture("x = 5 ; s = 0 ; while $x > 0 { s = $s + $x ; x = $x - 1 }");
+        assert_eq!(interp.variables.get("s"), Some(&Value::Int(15)));
+    }
+
+    #[test]
+    fn test_return_implicit_expr() {
+        let (interp, _, _) = run_capture("fn double(n) { return $n * 2 } ; r = (double 7)");
+        assert_eq!(interp.variables.get("r"), Some(&Value::Int(14)));
+    }
+
+    #[test]
+    fn test_compound_implicit_expr() {
+        let (interp, _, _) = run_capture("x = 10 ; x += $x * 2");
+        assert_eq!(interp.variables.get("x"), Some(&Value::Int(30)));
+    }
+
+    #[test]
+    fn test_if_with_fn_call() {
+        let (interp, _, _) = run_capture("a = [1, 2, 3] ; if (len $a) > 0 { r = true } else { r = false }");
+        assert_eq!(interp.variables.get("r"), Some(&Value::Bool(true)));
+    }
+
+    #[test]
+    fn test_redirect_arrow() {
+        let path = std::env::temp_dir().join("pocshell_test_arrow.fs");
+        let path_str = path.to_str().unwrap();
+        let mut interp = Interpreter::new();
+        let mut fs = Filesystem::create();
+        let mut cwd = String::from("/");
+        let tokens = Lexer::new(r#"echo "test" -> out.txt"#).tokenize().unwrap();
+        let stmts = Parser::new(tokens).parse_program().unwrap();
+        interp.exec(&stmts, &mut fs, &mut cwd, path_str, "test");
+        let ino = fs.find("/out.txt").expect("file should exist");
+        let data = fs.read_file_data(ino);
+        assert_eq!(String::from_utf8_lossy(&data), "test\n");
+        std::fs::remove_file(&path).ok();
+    }
+
+    #[test]
+    fn test_redirect_darrow() {
+        let path = std::env::temp_dir().join("pocshell_test_darrow.fs");
+        let path_str = path.to_str().unwrap();
+        let mut interp = Interpreter::new();
+        let mut fs = Filesystem::create();
+        let mut cwd = String::from("/");
+        let tokens = Lexer::new(r#"echo "a" -> out.txt ; echo "b" ->> out.txt"#).tokenize().unwrap();
+        let stmts = Parser::new(tokens).parse_program().unwrap();
+        interp.exec(&stmts, &mut fs, &mut cwd, path_str, "test");
+        let ino = fs.find("/out.txt").expect("file should exist");
+        let data = fs.read_file_data(ino);
+        assert_eq!(String::from_utf8_lossy(&data), "a\nb\n");
+        std::fs::remove_file(&path).ok();
     }
 }
