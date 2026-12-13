@@ -237,6 +237,10 @@ impl Parser {
                 self.advance();
                 Ok(Expr::Bool(false))
             }
+            Token::Null => {
+                self.advance();
+                Ok(Expr::Null)
+            }
             Token::Var(name) => {
                 self.advance();
                 Ok(Expr::Var(name))
@@ -639,6 +643,13 @@ impl Parser {
                 self.expect(&Token::RParen)?;
                 Ok(PipeStep::Map(expr))
             }
+            Token::SortBy => {
+                self.advance();
+                self.expect(&Token::LParen)?;
+                let expr = self.parse_expr()?;
+                self.expect(&Token::RParen)?;
+                Ok(PipeStep::SortBy(expr))
+            }
             Token::Count => {
                 self.advance();
                 Ok(PipeStep::Count)
@@ -784,6 +795,13 @@ impl Parser {
                 then_expr: Box::new(then_expr),
                 else_expr: Box::new(else_expr),
             })
+        } else if *self.peek() == Token::QuestionQuestion {
+            self.advance();
+            let right = self.parse_expr()?;
+            Ok(Expr::NullCoalesce {
+                left: Box::new(left),
+                right: Box::new(right),
+            })
         } else {
             Ok(left)
         }
@@ -819,6 +837,18 @@ impl Parser {
 
     fn parse_comparison(&mut self) -> Result<Expr, String> {
         let left = self.parse_additive()?;
+        if *self.peek() == Token::Is {
+            self.advance();
+            let type_name = match self.advance() {
+                Token::Str(s) => s,
+                Token::Ident(s) | Token::Word(s) => s,
+                t => return Err(format!("nom de type attendu après 'is', obtenu {:?}", t)),
+            };
+            return Ok(Expr::IsCheck {
+                expr: Box::new(left),
+                type_name,
+            });
+        }
         let op = match self.peek() {
             Token::Eq => Some(BinOp::Eq),
             Token::Ne => Some(BinOp::Ne),
@@ -936,6 +966,18 @@ impl Parser {
                         other => return Err(format!("nom de champ attendu après '.', obtenu {:?}", other)),
                     }
                 }
+                Token::QuestionDot => {
+                    self.advance();
+                    match self.advance() {
+                        Token::Ident(name) | Token::Word(name) => {
+                            expr = Expr::OptionalChain {
+                                expr: Box::new(expr),
+                                field: name,
+                            };
+                        }
+                        other => return Err(format!("nom de champ attendu après '?.', obtenu {:?}", other)),
+                    }
+                }
                 _ => break,
             }
         }
@@ -979,6 +1021,10 @@ impl Parser {
             Token::False => {
                 self.advance();
                 Ok(Expr::Bool(false))
+            }
+            Token::Null => {
+                self.advance();
+                Ok(Expr::Null)
             }
             Token::Var(name) => {
                 self.advance();
@@ -1076,7 +1122,7 @@ impl Parser {
                     match self.peek() {
                         Token::Int(_) | Token::Float(_) | Token::Str(_)
                         | Token::InterpStr(_) | Token::Var(_) | Token::True
-                        | Token::False | Token::LParen | Token::Ident(_)
+                        | Token::False | Token::Null | Token::LParen | Token::Ident(_)
                         | Token::Minus | Token::Not | Token::LBracket
                         | Token::LBrace | Token::Fn => {
                             args.push(self.parse_unary()?);

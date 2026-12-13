@@ -52,9 +52,14 @@ pub enum Token {
     // Keywords (new)
     Try,
     Catch,
+    Is,
+    Null,
+    SortBy,
 
     // Delimiters
     Question,
+    QuestionQuestion,
+    QuestionDot,
     LParen,
     RParen,
     LBrace,

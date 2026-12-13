@@ -13,6 +13,7 @@ pub enum Value {
         params: Vec<Param>,
         body: Block,
     },
+    Null,
 }
 
 impl PartialEq for Value {
@@ -24,6 +25,7 @@ impl PartialEq for Value {
             (Value::Bool(a), Value::Bool(b)) => a == b,
             (Value::Stream(a), Value::Stream(b)) => a == b,
             (Value::Map(a), Value::Map(b)) => a == b,
+            (Value::Null, Value::Null) => true,
             (Value::Fn { .. }, Value::Fn { .. }) => false,
             _ => false,
         }
@@ -52,6 +54,7 @@ impl fmt::Display for Value {
                 let names: Vec<&str> = params.iter().map(|(n, _)| n.as_str()).collect();
                 write!(f, "<fn({})>", names.join(" "))
             }
+            Value::Null => write!(f, "null"),
         }
     }
 }
@@ -66,6 +69,7 @@ impl Value {
             Value::Stream(v) => !v.is_empty(),
             Value::Map(entries) => !entries.is_empty(),
             Value::Fn { .. } => true,
+            Value::Null => false,
         }
     }
 
@@ -80,6 +84,7 @@ impl Value {
             Value::Stream(_) => Err("impossible de convertir un flux en entier".to_string()),
             Value::Map(_) => Err("impossible de convertir une map en entier".to_string()),
             Value::Fn { .. } => Err("impossible de convertir une fonction en entier".to_string()),
+            Value::Null => Err("impossible de convertir null en entier".to_string()),
         }
     }
 
@@ -191,6 +196,20 @@ impl Value {
             Value::Stream(_) => "flux",
             Value::Map(_) => "map",
             Value::Fn { .. } => "fonction",
+            Value::Null => "null",
+        }
+    }
+
+    pub fn type_tag(&self) -> &'static str {
+        match self {
+            Value::Int(_) => "int",
+            Value::Float(_) => "float",
+            Value::Str(_) => "str",
+            Value::Bool(_) => "bool",
+            Value::Stream(_) => "stream",
+            Value::Map(_) => "map",
+            Value::Fn { .. } => "fn",
+            Value::Null => "null",
         }
     }
 }

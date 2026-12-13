@@ -86,6 +86,7 @@ pub enum PipeStep {
     WhereLambda(Expr),
     Map(Expr),
     MapLambda(Expr),
+    SortBy(Expr),
     Count,
 }
 
@@ -157,6 +158,19 @@ pub enum Expr {
         cond: Box<Expr>,
         then_expr: Box<Expr>,
         else_expr: Box<Expr>,
+    },
+    Null,
+    NullCoalesce {
+        left: Box<Expr>,
+        right: Box<Expr>,
+    },
+    OptionalChain {
+        expr: Box<Expr>,
+        field: String,
+    },
+    IsCheck {
+        expr: Box<Expr>,
+        type_name: String,
     },
 }
 

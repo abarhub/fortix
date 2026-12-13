@@ -661,6 +661,20 @@ impl Interpreter {
                 }
                 PipeData::Stream(mapped)
             }
+            PipeStep::SortBy(key_expr) => {
+                let stream = input.to_stream();
+                let mut keys: Vec<(usize, Value)> = Vec::new();
+                for (i, val) in stream.iter().enumerate() {
+                    self.variables.insert("it".to_string(), val.clone());
+                    match self.eval_expr(key_expr, fs, cwd, disk_path, password) {
+                        Ok(k) => keys.push((i, k)),
+                        Err(e) => { eprintln!("erreur: {}", e); keys.push((i, Value::Null)); }
+                    }
+                }
+                keys.sort_by(|(_, a), (_, b)| a.compare(b).unwrap_or(std::cmp::Ordering::Equal));
+                let sorted: Vec<Value> = keys.into_iter().map(|(i, _)| stream[i].clone()).collect();
+                PipeData::Stream(sorted)
+            }
             PipeStep::Count => {
                 let stream = input.to_stream();
                 PipeData::Text(format!("{}\n", stream.len()))
@@ -1416,6 +1430,32 @@ impl Interpreter {
                     self.eval_expr(else_expr, fs, cwd, disk_path, password)
                 }
             }
+            Expr::Null => Ok(Value::Null),
+            Expr::NullCoalesce { left, right } => {
+                let val = self.eval_expr(left, fs, cwd, disk_path, password)?;
+                if matches!(val, Value::Null) {
+                    self.eval_expr(right, fs, cwd, disk_path, password)
+                } else {
+                    Ok(val)
+                }
+            }
+            Expr::OptionalChain { expr, field } => {
+                let val = self.eval_expr(expr, fs, cwd, disk_path, password)?;
+                match val {
+                    Value::Null => Ok(Value::Null),
+                    Value::Map(ref entries) => {
+                        Ok(entries.iter()
+                            .find(|(k, _)| k == field)
+                            .map(|(_, v)| v.clone())
+                            .unwrap_or(Value::Null))
+                    }
+                    _ => Ok(Value::Null),
+                }
+            }
+            Expr::IsCheck { expr, type_name } => {
+                let val = self.eval_expr(expr, fs, cwd, disk_path, password)?;
+                Ok(Value::Bool(val.type_tag() == type_name.as_str()))
+            }
         }
     }
 
@@ -1487,8 +1527,8 @@ impl Interpreter {
 
         match short {
             "typeof" if ns.is_none() => {
-                let val = args.into_iter().next().unwrap_or(Value::Str(String::new()));
-                Some(Ok(Value::Str(val.type_name().to_string())))
+                let val = args.into_iter().next().unwrap_or(Value::Null);
+                Some(Ok(Value::Str(val.type_tag().to_string())))
             }
             "to_int" if ns.is_none() => {
                 let val = args.into_iter().next().unwrap_or(Value::Str(String::new()));
@@ -1715,6 +1755,18 @@ impl Interpreter {
                     Value::Str(s) => Ok(Value::Str(s.chars().rev().collect())),
                     other => Err(format!("reverse: type non supporté '{}'", other.type_name())),
                 })
+            }
+            "starts_with" if ns_match!("str") => {
+                let mut it = args.into_iter();
+                let s = it.next().unwrap_or(Value::Str(String::new())).to_string();
+                let prefix = it.next().unwrap_or(Value::Str(String::new())).to_string();
+                Some(Ok(Value::Bool(s.starts_with(&prefix))))
+            }
+            "ends_with" if ns_match!("str") => {
+                let mut it = args.into_iter();
+                let s = it.next().unwrap_or(Value::Str(String::new())).to_string();
+                let suffix = it.next().unwrap_or(Value::Str(String::new())).to_string();
+                Some(Ok(Value::Bool(s.ends_with(&suffix))))
             }
             _ => None,
         }
@@ -2449,10 +2501,10 @@ mod tests {
     #[test]
     fn test_typeof() {
         let (interp, _, _) = run_capture(r#"a = (typeof 42) ; b = (typeof "hello") ; c = (typeof [1,2]) ; d = (typeof true)"#);
-        assert_eq!(interp.variables.get("a"), Some(&Value::Str("entier".into())));
-        assert_eq!(interp.variables.get("b"), Some(&Value::Str("chaîne".into())));
-        assert_eq!(interp.variables.get("c"), Some(&Value::Str("flux".into())));
-        assert_eq!(interp.variables.get("d"), Some(&Value::Str("booléen".into())));
+        assert_eq!(interp.variables.get("a"), Some(&Value::Str("int".into())));
+        assert_eq!(interp.variables.get("b"), Some(&Value::Str("str".into())));
+        assert_eq!(interp.variables.get("c"), Some(&Value::Str("stream".into())));
+        assert_eq!(interp.variables.get("d"), Some(&Value::Str("bool".into())));
     }
 
     #[test]
@@ -2582,7 +2634,7 @@ mod tests {
     #[test]
     fn test_typeof_closure() {
         let (interp, _, _) = run_capture("f = fn(x) { return $x } ; t = (typeof $f)");
-        assert_eq!(interp.variables.get("t"), Some(&Value::Str("fonction".into())));
+        assert_eq!(interp.variables.get("t"), Some(&Value::Str("fn".into())));
     }
 
     #[test]
@@ -3333,5 +3385,123 @@ for a in $args {
     fn test_match_guard_pattern() {
         let (_, out) = run_with_output(r#"x = 42 ; match $x { n if ($n > 100) => { echo "grand" } n if ($n > 10) => { echo "moyen" } _ => { echo "petit" } }"#);
         assert_eq!(out.trim(), "moyen");
+    }
+
+    // --- null et null coalescing ---
+
+    #[test]
+    fn test_null_literal() {
+        let (_, out) = run_with_output(r#"x = null ; echo (typeof $x)"#);
+        assert_eq!(out.trim(), "null");
+    }
+
+    #[test]
+    fn test_null_coalesce_non_null() {
+        let (_, out) = run_with_output(r#"x = 42 ; y = ($x ?? 0) ; echo $y"#);
+        assert_eq!(out.trim(), "42");
+    }
+
+    #[test]
+    fn test_null_coalesce_null() {
+        let (_, out) = run_with_output(r#"x = null ; y = ($x ?? "default") ; echo $y"#);
+        assert_eq!(out.trim(), "default");
+    }
+
+    // --- optional chaining ---
+
+    #[test]
+    fn test_optional_chain_exists() {
+        let (_, out) = run_with_output(r#"m = {name: "alice", age: 30} ; echo ($m?.name)"#);
+        assert_eq!(out.trim(), "alice");
+    }
+
+    #[test]
+    fn test_optional_chain_null() {
+        let (_, out) = run_with_output(r#"m = null ; echo ($m?.name ?? "none")"#);
+        assert_eq!(out.trim(), "none");
+    }
+
+    #[test]
+    fn test_optional_chain_missing_field() {
+        let (_, out) = run_with_output(r#"m = {name: "alice"} ; echo ($m?.age ?? "inconnu")"#);
+        assert_eq!(out.trim(), "inconnu");
+    }
+
+    // --- typeof et is ---
+
+    #[test]
+    fn test_typeof_int() {
+        let (_, out) = run_with_output(r#"echo (typeof 42)"#);
+        assert_eq!(out.trim(), "int");
+    }
+
+    #[test]
+    fn test_typeof_str() {
+        let (_, out) = run_with_output(r#"echo (typeof "hello")"#);
+        assert_eq!(out.trim(), "str");
+    }
+
+    #[test]
+    fn test_typeof_null() {
+        let (_, out) = run_with_output(r#"echo (typeof null)"#);
+        assert_eq!(out.trim(), "null");
+    }
+
+    #[test]
+    fn test_is_check_int() {
+        let (_, out) = run_with_output(r#"x = 42 ; echo ($x is int)"#);
+        assert_eq!(out.trim(), "true");
+    }
+
+    #[test]
+    fn test_is_check_str() {
+        let (_, out) = run_with_output(r#"x = "hello" ; echo ($x is str)"#);
+        assert_eq!(out.trim(), "true");
+    }
+
+    #[test]
+    fn test_is_check_false() {
+        let (_, out) = run_with_output(r#"x = 42 ; echo ($x is str)"#);
+        assert_eq!(out.trim(), "false");
+    }
+
+    // --- string functions ---
+
+    #[test]
+    fn test_starts_with_true() {
+        let (_, out) = run_with_output(r#"echo (starts_with "hello world" "hello")"#);
+        assert_eq!(out.trim(), "true");
+    }
+
+    #[test]
+    fn test_starts_with_no() {
+        let (_, out) = run_with_output(r#"echo (starts_with "hello world" "world")"#);
+        assert_eq!(out.trim(), "false");
+    }
+
+    #[test]
+    fn test_ends_with_true() {
+        let (_, out) = run_with_output(r#"echo (ends_with "hello world" "world")"#);
+        assert_eq!(out.trim(), "true");
+    }
+
+    #[test]
+    fn test_ends_with_no() {
+        let (_, out) = run_with_output(r#"echo (ends_with "hello world" "hello")"#);
+        assert_eq!(out.trim(), "false");
+    }
+
+    // --- sort_by ---
+
+    #[test]
+    fn test_sort_by_field() {
+        let (_, out) = run_with_output(r#"items = [{name: "b", val: 2}, {name: "a", val: 1}, {name: "c", val: 3}] ; $items | sort_by ($it.val) | each { echo ($it.name) }"#);
+        assert_eq!(out.trim(), "a\nb\nc");
+    }
+
+    #[test]
+    fn test_sort_by_string() {
+        let (_, out) = run_with_output(r#"items = [{name: "charlie"}, {name: "alice"}, {name: "bob"}] ; $items | sort_by ($it.name) | each { echo ($it.name) }"#);
+        assert_eq!(out.trim(), "alice\nbob\ncharlie");
     }
 }

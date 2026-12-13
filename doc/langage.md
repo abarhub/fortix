@@ -10,6 +10,7 @@
 | Booléen | `true`, `false` | |
 | Tableau | `[1, 2, 3]` | Séquence de valeurs, aussi produit par les ranges et `split` |
 | Map | `{name: "Alice", age: 30}` | Associations clé-valeur ordonnées |
+| Null | `null` | Absence de valeur |
 
 La promotion de type est automatique : un calcul mixte entier/décimal produit un décimal.
 
@@ -1097,14 +1098,14 @@ instruction  = assignation | destruct | pipeline | if | for | while | fn | match
 assignation  = IDENT '=' expr | IDENT ('+' | '-' | '*' | '/' | '%') '=' expr
 pipeline     = étape ('|' étape)* redirection?
 redirection  = '->' CIBLE | '->>' CIBLE
-étape        = commande | expression | each | where | map | count
+étape        = commande | expression | each | where | map | sort_by | count
 commande     = NOM arg*
 arg          = MOT | VAR | CHAÎNE | '(' expr ')' | '...' VAR
 expression   = '(' expr ')'
-valeur       = expression | tableau | map | littéral | VARIABLE | MOT | if_expr
+valeur       = expression | tableau | map | littéral | null | VARIABLE | MOT | if_expr
 tableau      = '[' (expr (',' expr)*)? ']'
 map          = '{' (CLÉ ':' expr (',' CLÉ ':' expr)*)? '}'
-postfix      = primaire ('[' expr ']')*
+postfix      = primaire ('[' expr ']' | '.' IDENT | '?.' IDENT)*
 fn           = 'fn' NOM '(' params ')' bloc
 native       = 'native' NOM '(' params ')'
 closure      = 'fn' '(' params ')' bloc
@@ -1118,6 +1119,9 @@ pattern      = expr | '_' | pattern '|' pattern | expr '..' expr | IDENT 'if' ex
 try          = 'try' bloc 'catch' VAR bloc
 if_expr      = 'if' '(' expr ')' '{' expr '}' 'else' '{' expr '}'
 ternaire     = expr '?' expr ':' expr
+null_coal    = expr '??' expr
+is_check     = expr 'is' TYPE_NAME
+sort_by      = 'sort_by' '(' expr ')'
 commentaire  = '#' .*
 if           = 'if' condition bloc ('else' (if | bloc))?
 condition    = expr                        # sans parenthèses obligatoires
@@ -1155,3 +1159,101 @@ fn starts_with(s prefix) {
 Les déclarations `native` sont ignorées à l'exécution — elles existent pour que chaque fichier `.psh` documente l'ensemble des fonctions de son namespace.
 
 Les fonctions stdlib peuvent être masquées par des fonctions utilisateur de même nom. Dans ce cas, la version namespacée (`math:abs`, `str:starts_with`) reste accessible.
+
+## Null et opérateurs associés
+
+### Littéral null
+
+```sh
+x = null
+```
+
+`null` représente l'absence de valeur. `null` est falsy (considéré faux dans les conditions).
+
+### Null coalescing (`??`)
+
+Retourne la valeur de gauche si elle n'est pas `null`, sinon celle de droite :
+
+```sh
+name = null
+display = ($name ?? "anonyme")   # → "anonyme"
+
+age = 25
+val = ($age ?? 0)                # → 25
+```
+
+### Optional chaining (`?.`)
+
+Accède à un champ d'une map, retourne `null` si la valeur est `null` ou si le champ n'existe pas :
+
+```sh
+user = {name: "alice", age: 30}
+echo ($user?.name)               # → alice
+echo ($user?.email ?? "aucun")   # → aucun
+
+x = null
+echo ($x?.name ?? "none")        # → none
+```
+
+Se combine naturellement avec `??` :
+
+```sh
+config = null
+port = ($config?.port ?? 8080)
+```
+
+### Opérateur `is`
+
+Teste le type d'une valeur. Les noms de types sont : `int`, `float`, `str`, `bool`, `stream`, `map`, `fn`, `null`.
+
+```sh
+x = 42
+if ($x is int) { echo "entier" }
+
+y = "hello"
+if ($y is str) { echo "chaîne" }
+
+z = null
+if ($z is null) { echo "null" }
+```
+
+### Fonction `typeof`
+
+Retourne le nom du type sous forme de chaîne :
+
+```sh
+echo (typeof 42)       # → int
+echo (typeof "hello")  # → str
+echo (typeof null)     # → null
+echo (typeof [1,2])    # → stream
+echo (typeof true)     # → bool
+```
+
+## Fonctions string supplémentaires
+
+### `starts_with` / `ends_with`
+
+```sh
+echo (starts_with "hello world" "hello")   # → true
+echo (ends_with "hello world" "world")     # → true
+echo (starts_with "hello" "xyz")           # → false
+```
+
+Aussi accessibles via le namespace : `str:starts_with`, `str:ends_with`.
+
+## `sort_by` (pipe step)
+
+Trie un tableau selon une expression évaluée pour chaque élément :
+
+```sh
+items = [{name: "charlie", age: 30}, {name: "alice", age: 25}, {name: "bob", age: 35}]
+$items | sort_by ($it.age) | each { echo ($it.name) }
+# → alice
+# → charlie
+# → bob
+
+$items | sort_by ($it.name) | each { echo ($it.name) }
+# → alice
+# → bob
+# → charlie
+```
