@@ -49,7 +49,12 @@ pub enum Token {
     Ge,
     Le,
 
+    // Keywords (new)
+    Try,
+    Catch,
+
     // Delimiters
+    Question,
     LParen,
     RParen,
     LBrace,

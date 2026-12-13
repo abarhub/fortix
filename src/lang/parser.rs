@@ -71,6 +71,7 @@ impl Parser {
                 Ok(Stmt::Source(path))
             }
             Token::Match => self.parse_match(),
+            Token::Try => self.parse_try_catch(),
             Token::LBracket if self.is_destruct_array() => self.parse_destruct_array(),
             Token::LBrace if self.is_destruct_map() => self.parse_destruct_map(),
             _ => {
@@ -281,6 +282,24 @@ impl Parser {
                 self.expect(&Token::RBrace)?;
                 Ok(Expr::MapLiteral(entries))
             }
+            Token::If => {
+                self.advance();
+                self.expect(&Token::LParen)?;
+                let cond = self.parse_expr()?;
+                self.expect(&Token::RParen)?;
+                self.expect(&Token::LBrace)?;
+                let then_expr = self.parse_expr()?;
+                self.expect(&Token::RBrace)?;
+                self.expect(&Token::Else)?;
+                self.expect(&Token::LBrace)?;
+                let else_expr = self.parse_expr()?;
+                self.expect(&Token::RBrace)?;
+                Ok(Expr::IfExpr {
+                    cond: Box::new(cond),
+                    then_expr: Box::new(then_expr),
+                    else_expr: Box::new(else_expr),
+                })
+            }
             Token::Fn => {
                 self.advance(); // consume 'fn'
                 let params = self.parse_params()?;
@@ -356,12 +375,7 @@ impl Parser {
         let mut arms = Vec::new();
         self.skip_terminators();
         while *self.peek() != Token::RBrace {
-            let pattern = if *self.peek() == Token::Underscore {
-                self.advance();
-                MatchPattern::Wildcard
-            } else {
-                MatchPattern::Value(self.parse_expr()?)
-            };
+            let pattern = self.parse_match_pattern()?;
             self.expect(&Token::FatArrow)?;
             let body = self.parse_block()?;
             arms.push(MatchArm { pattern, body });
@@ -369,6 +383,66 @@ impl Parser {
         }
         self.expect(&Token::RBrace)?;
         Ok(Stmt::Match { expr, arms })
+    }
+
+    fn parse_match_pattern(&mut self) -> Result<MatchPattern, String> {
+        let first = self.parse_single_match_pattern()?;
+        if *self.peek() == Token::Pipe {
+            let mut patterns = vec![first];
+            while *self.peek() == Token::Pipe {
+                self.advance();
+                patterns.push(self.parse_single_match_pattern()?);
+            }
+            Ok(MatchPattern::Or(patterns))
+        } else {
+            Ok(first)
+        }
+    }
+
+    fn parse_single_match_pattern(&mut self) -> Result<MatchPattern, String> {
+        if *self.peek() == Token::Underscore {
+            self.advance();
+            return Ok(MatchPattern::Wildcard);
+        }
+        // guard pattern: name if (cond) — name must be a simple ident/word
+        if let Token::Ident(ref name) | Token::Word(ref name) = self.peek().clone() {
+            if !matches!(name.as_str(), "true" | "false") {
+                let saved = self.pos;
+                let name = name.clone();
+                self.advance();
+                if *self.peek() == Token::If {
+                    self.advance();
+                    let cond = self.parse_value()?;
+                    return Ok(MatchPattern::Guard { name, cond });
+                }
+                self.pos = saved;
+            }
+        }
+        let val = self.parse_or()?;
+        // range pattern: expr..expr
+        if *self.peek() == Token::DotDot {
+            self.advance();
+            let to = self.parse_or()?;
+            Ok(MatchPattern::Range(val, to))
+        } else {
+            Ok(MatchPattern::Value(val))
+        }
+    }
+
+    fn parse_try_catch(&mut self) -> Result<Stmt, String> {
+        self.advance(); // consume 'try'
+        let try_block = self.parse_block()?;
+        self.expect(&Token::Catch)?;
+        let catch_var = match self.advance() {
+            Token::Var(v) => v,
+            t => return Err(format!("variable attendue après 'catch', obtenu {:?}", t)),
+        };
+        let catch_block = self.parse_block()?;
+        Ok(Stmt::TryCatch {
+            try_block,
+            catch_var,
+            catch_block,
+        })
     }
 
     fn parse_for(&mut self) -> Result<Stmt, String> {
@@ -551,6 +625,15 @@ impl Parser {
             }
             Token::Map => {
                 self.advance();
+                if *self.peek() == Token::LBrace {
+                    let saved = self.pos;
+                    self.advance();
+                    if *self.peek() == Token::Pipe {
+                        let lambda = self.parse_short_lambda()?;
+                        return Ok(PipeStep::MapLambda(lambda));
+                    }
+                    self.pos = saved;
+                }
                 self.expect(&Token::LParen)?;
                 let expr = self.parse_expr()?;
                 self.expect(&Token::RParen)?;
@@ -690,6 +773,16 @@ impl Parser {
             Ok(Expr::Range {
                 from: Box::new(left),
                 to: Box::new(right),
+            })
+        } else if *self.peek() == Token::Question {
+            self.advance();
+            let then_expr = self.parse_expr()?;
+            self.expect(&Token::Colon)?;
+            let else_expr = self.parse_expr()?;
+            Ok(Expr::Ternary {
+                cond: Box::new(left),
+                then_expr: Box::new(then_expr),
+                else_expr: Box::new(else_expr),
             })
         } else {
             Ok(left)
@@ -951,6 +1044,24 @@ impl Parser {
                 }
                 self.expect(&Token::RBrace)?;
                 Ok(Expr::MapLiteral(entries))
+            }
+            Token::If => {
+                self.advance();
+                self.expect(&Token::LParen)?;
+                let cond = self.parse_expr()?;
+                self.expect(&Token::RParen)?;
+                self.expect(&Token::LBrace)?;
+                let then_expr = self.parse_expr()?;
+                self.expect(&Token::RBrace)?;
+                self.expect(&Token::Else)?;
+                self.expect(&Token::LBrace)?;
+                let else_expr = self.parse_expr()?;
+                self.expect(&Token::RBrace)?;
+                Ok(Expr::IfExpr {
+                    cond: Box::new(cond),
+                    then_expr: Box::new(then_expr),
+                    else_expr: Box::new(else_expr),
+                })
             }
             Token::Fn => {
                 self.advance(); // consume 'fn'

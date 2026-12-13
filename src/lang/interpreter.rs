@@ -79,6 +79,8 @@ pub struct Interpreter {
     continue_flag: bool,
     capturing: bool,
     captured_output: String,
+    last_error: Option<String>,
+    try_depth: u32,
 }
 
 const STDLIB_MATH: &str = include_str!("../stdlib/math.psh");
@@ -99,6 +101,8 @@ impl Interpreter {
             continue_flag: false,
             capturing: false,
             captured_output: String::new(),
+            last_error: None,
+            try_depth: 0,
         };
         interp.load_stdlib();
         interp
@@ -149,6 +153,18 @@ impl Interpreter {
         }
     }
 
+    fn report_error(&mut self, msg: String) {
+        if self.try_depth > 0 && self.last_error.is_none() {
+            self.last_error = Some(msg);
+        } else {
+            eprintln!("{}", msg);
+        }
+    }
+
+    fn has_error(&self) -> bool {
+        self.try_depth > 0 && self.last_error.is_some()
+    }
+
     fn exec_block(
         &mut self,
         block: &[Stmt],
@@ -159,7 +175,7 @@ impl Interpreter {
     ) {
         for stmt in block {
             self.exec_stmt(stmt, fs, cwd, disk_path, password);
-            if self.should_exit || self.returning || self.break_flag || self.continue_flag {
+            if self.should_exit || self.returning || self.break_flag || self.continue_flag || self.has_error() {
                 break;
             }
         }
@@ -197,7 +213,7 @@ impl Interpreter {
                     Ok(val) => {
                         self.variables.insert(name.clone(), val);
                     }
-                    Err(e) => eprintln!("erreur: {}", e),
+                    Err(e) => self.report_error(format!("erreur: {}", e)),
                 }
                 String::new()
             }
@@ -217,7 +233,7 @@ impl Interpreter {
                             self.exec_block(eb, fs, cwd, disk_path, password);
                         }
                     }
-                    Err(e) => eprintln!("erreur: {}", e),
+                    Err(e) => self.report_error(format!("erreur: {}", e)),
                 }
                 String::new()
             }
@@ -225,7 +241,7 @@ impl Interpreter {
                 let collection = match self.eval_expr(iter, fs, cwd, disk_path, password) {
                     Ok(v) => v,
                     Err(e) => {
-                        eprintln!("erreur: {}", e);
+                        self.report_error(format!("erreur: {}", e));
                         return String::new();
                     }
                 };
@@ -234,7 +250,7 @@ impl Interpreter {
                     Value::Str(s) => s.chars().map(|c| Value::Str(c.to_string())).collect(),
                     Value::Map(entries) => entries.into_iter().map(|(k, _)| Value::Str(k)).collect(),
                     other => {
-                        eprintln!("for: impossible d'itérer sur un {}", other.type_name());
+                        self.report_error(format!("for: impossible d'itérer sur un {}", other.type_name()));
                         return String::new();
                     }
                 };
@@ -267,11 +283,12 @@ impl Interpreter {
                             }
                         }
                         Err(e) => {
-                            eprintln!("erreur: {}", e);
+                            self.report_error(format!("erreur: {}", e));
                             break;
                         }
                     }
                     self.exec_block(body, fs, cwd, disk_path, password);
+                    if self.has_error() { break; }
                     if self.continue_flag {
                         self.continue_flag = false;
                         continue;
@@ -309,7 +326,7 @@ impl Interpreter {
                 if let Some(e) = expr {
                     match self.eval_expr(e, fs, cwd, disk_path, password) {
                         Ok(val) => self.return_value = Some(val),
-                        Err(e) => eprintln!("erreur: {}", e),
+                        Err(e) => self.report_error(format!("erreur: {}", e)),
                     }
                 }
                 self.returning = true;
@@ -319,7 +336,7 @@ impl Interpreter {
                 let path_str = match self.eval_expr(path_expr, fs, cwd, disk_path, password) {
                     Ok(Value::Str(s)) => s,
                     Ok(v) => v.to_string(),
-                    Err(e) => { eprintln!("erreur source: {}", e); return String::new(); }
+                    Err(e) => { self.report_error(format!("erreur source: {}", e)); return String::new(); }
                 };
                 let full_path = normalize(cwd, &path_str);
                 match fs.find(&full_path) {
@@ -328,38 +345,37 @@ impl Interpreter {
                         match Lexer::new(&content).tokenize() {
                             Ok(tokens) => match Parser::new(tokens).parse_program() {
                                 Ok(stmts) => { self.exec_block(&stmts, fs, cwd, disk_path, password); }
-                                Err(e) => eprintln!("erreur source parse: {}", e),
+                                Err(e) => self.report_error(format!("erreur source parse: {}", e)),
                             }
-                            Err(e) => eprintln!("erreur source lex: {}", e),
+                            Err(e) => self.report_error(format!("erreur source lex: {}", e)),
                         }
                     }
-                    None => eprintln!("source: fichier introuvable '{}'", full_path),
+                    None => self.report_error(format!("source: fichier introuvable '{}'", full_path)),
                 }
                 String::new()
             }
             Stmt::Match { expr, arms } => {
                 match self.eval_expr(expr, fs, cwd, disk_path, password) {
                     Ok(val) => {
-                        let mut matched = false;
                         for arm in arms {
-                            let matches = match &arm.pattern {
-                                MatchPattern::Wildcard => true,
-                                MatchPattern::Value(pat_expr) => {
-                                    match self.eval_expr(pat_expr, fs, cwd, disk_path, password) {
-                                        Ok(pat_val) => val == pat_val,
-                                        Err(e) => { eprintln!("erreur match: {}", e); false }
-                                    }
-                                }
-                            };
-                            if matches {
+                            if self.match_pattern(&arm.pattern, &val, fs, cwd, disk_path, password) {
                                 self.exec_block(&arm.body, fs, cwd, disk_path, password);
-                                matched = true;
                                 break;
                             }
                         }
-                        let _ = matched;
                     }
-                    Err(e) => eprintln!("erreur match: {}", e),
+                    Err(e) => self.report_error(format!("erreur match: {}", e)),
+                }
+                String::new()
+            }
+            Stmt::TryCatch { try_block, catch_var, catch_block } => {
+                self.try_depth += 1;
+                self.last_error = None;
+                self.exec_block(try_block, fs, cwd, disk_path, password);
+                self.try_depth -= 1;
+                if let Some(err_msg) = self.last_error.take() {
+                    self.variables.insert(catch_var.clone(), Value::Str(err_msg));
+                    self.exec_block(catch_block, fs, cwd, disk_path, password);
                 }
                 String::new()
             }
@@ -371,8 +387,8 @@ impl Interpreter {
                             self.variables.insert(name.clone(), val);
                         }
                     }
-                    Ok(other) => eprintln!("destructuring: tableau attendu, obtenu {}", other.type_name()),
-                    Err(e) => eprintln!("erreur: {}", e),
+                    Ok(other) => self.report_error(format!("destructuring: tableau attendu, obtenu {}", other.type_name())),
+                    Err(e) => self.report_error(format!("erreur: {}", e)),
                 }
                 String::new()
             }
@@ -387,10 +403,62 @@ impl Interpreter {
                             self.variables.insert(key.clone(), val);
                         }
                     }
-                    Ok(other) => eprintln!("destructuring: map attendue, obtenu {}", other.type_name()),
-                    Err(e) => eprintln!("erreur: {}", e),
+                    Ok(other) => self.report_error(format!("destructuring: map attendue, obtenu {}", other.type_name())),
+                    Err(e) => self.report_error(format!("erreur: {}", e)),
                 }
                 String::new()
+            }
+        }
+    }
+
+    fn match_pattern(
+        &mut self,
+        pattern: &MatchPattern,
+        val: &Value,
+        fs: &mut Filesystem,
+        cwd: &mut String,
+        disk_path: &str,
+        password: &str,
+    ) -> bool {
+        match pattern {
+            MatchPattern::Wildcard => true,
+            MatchPattern::Value(pat_expr) => {
+                if let Expr::Range { from, to } = pat_expr {
+                    return self.match_pattern(
+                        &MatchPattern::Range(*from.clone(), *to.clone()),
+                        val, fs, cwd, disk_path, password,
+                    );
+                }
+                match self.eval_expr(pat_expr, fs, cwd, disk_path, password) {
+                    Ok(pat_val) => *val == pat_val,
+                    Err(e) => { self.report_error(format!("erreur match: {}", e)); false }
+                }
+            }
+            MatchPattern::Or(patterns) => {
+                patterns.iter().any(|p| self.match_pattern(p, val, fs, cwd, disk_path, password))
+            }
+            MatchPattern::Range(from_expr, to_expr) => {
+                let from = match self.eval_expr(from_expr, fs, cwd, disk_path, password) {
+                    Ok(v) => v,
+                    Err(_) => return false,
+                };
+                let to = match self.eval_expr(to_expr, fs, cwd, disk_path, password) {
+                    Ok(v) => v,
+                    Err(_) => return false,
+                };
+                match (val, &from, &to) {
+                    (Value::Int(v), Value::Int(a), Value::Int(b)) => *v >= *a && *v <= *b,
+                    (Value::Float(v), Value::Float(a), Value::Float(b)) => *v >= *a && *v <= *b,
+                    (Value::Str(v), Value::Str(a), Value::Str(b)) => v >= a && v <= b,
+                    _ => false,
+                }
+            }
+            MatchPattern::Guard { name, cond } => {
+                self.variables.insert(name.clone(), val.clone());
+                match self.eval_expr(cond, fs, cwd, disk_path, password) {
+                    Ok(v) => v.is_truthy(),
+                    Err(_) => false,
+                }
             }
         }
     }
@@ -574,6 +642,21 @@ impl Interpreter {
                     match self.eval_expr(expr, fs, cwd, disk_path, password) {
                         Ok(v) => mapped.push(v),
                         Err(e) => eprintln!("erreur: {}", e),
+                    }
+                }
+                PipeData::Stream(mapped)
+            }
+            PipeStep::MapLambda(closure_expr) => {
+                let stream = input.to_stream();
+                let mut mapped = Vec::new();
+                let closure = self.eval_expr(closure_expr, fs, cwd, disk_path, password).unwrap_or(Value::Str(String::new()));
+                for val in stream {
+                    if let Value::Fn { ref params, ref body } = closure {
+                        let args = vec![val];
+                        match self.call_closure(params, body, args, fs, cwd, disk_path, password) {
+                            Ok(v) => mapped.push(v),
+                            Err(e) => eprintln!("erreur: {}", e),
+                        }
                     }
                 }
                 PipeData::Stream(mapped)
@@ -1316,6 +1399,22 @@ impl Interpreter {
             }
             Expr::Spread(inner) => {
                 self.eval_expr(inner, fs, cwd, disk_path, password)
+            }
+            Expr::IfExpr { cond, then_expr, else_expr } => {
+                let c = self.eval_expr(cond, fs, cwd, disk_path, password)?;
+                if c.is_truthy() {
+                    self.eval_expr(then_expr, fs, cwd, disk_path, password)
+                } else {
+                    self.eval_expr(else_expr, fs, cwd, disk_path, password)
+                }
+            }
+            Expr::Ternary { cond, then_expr, else_expr } => {
+                let c = self.eval_expr(cond, fs, cwd, disk_path, password)?;
+                if c.is_truthy() {
+                    self.eval_expr(then_expr, fs, cwd, disk_path, password)
+                } else {
+                    self.eval_expr(else_expr, fs, cwd, disk_path, password)
+                }
             }
         }
     }
@@ -3128,5 +3227,111 @@ for a in $args {
         let script = r#"echo (to_str (len $args))"#;
         let out = run_with_script("/bin/count_args.psh", script, r#"count_args "a" "b" "c""#);
         assert_eq!(out.trim(), "3");
+    }
+
+    // --- map lambda ---
+
+    #[test]
+    fn test_map_lambda() {
+        let (_, out) = run_with_output(r#"r = ([1, 2, 3] | map {|x| return ($x * 10)}) ; echo $r"#);
+        assert_eq!(out.trim(), "[10, 20, 30]");
+    }
+
+    #[test]
+    fn test_map_lambda_strings() {
+        let (_, out) = run_with_output(r#"r = (["a", "b"] | map {|s| return "[$s]"}) ; echo $r"#);
+        assert_eq!(out.trim(), "[[a], [b]]");
+    }
+
+    // --- if-expression ---
+
+    #[test]
+    fn test_if_expr_true() {
+        let (_, out) = run_with_output(r#"x = if (true) { 42 } else { 0 } ; echo (to_str $x)"#);
+        assert_eq!(out.trim(), "42");
+    }
+
+    #[test]
+    fn test_if_expr_false() {
+        let (_, out) = run_with_output(r#"x = if (false) { 42 } else { 0 } ; echo (to_str $x)"#);
+        assert_eq!(out.trim(), "0");
+    }
+
+    #[test]
+    fn test_if_expr_condition() {
+        let (_, out) = run_with_output(r#"a = 5 ; x = if ($a > 3) { "oui" } else { "non" } ; echo $x"#);
+        assert_eq!(out.trim(), "oui");
+    }
+
+    // --- ternary ---
+
+    #[test]
+    fn test_ternary_true() {
+        let (_, out) = run_with_output(r#"x = (true ? 1 : 0) ; echo (to_str $x)"#);
+        assert_eq!(out.trim(), "1");
+    }
+
+    #[test]
+    fn test_ternary_false() {
+        let (_, out) = run_with_output(r#"x = (false ? 1 : 0) ; echo (to_str $x)"#);
+        assert_eq!(out.trim(), "0");
+    }
+
+    #[test]
+    fn test_ternary_expr() {
+        let (_, out) = run_with_output(r#"a = 10 ; x = (($a > 5) ? "grand" : "petit") ; echo $x"#);
+        assert_eq!(out.trim(), "grand");
+    }
+
+    // --- try/catch ---
+
+    #[test]
+    fn test_try_catch_no_error() {
+        let (_, out) = run_with_output(r#"try { echo "ok" } catch $e { echo "err: $e" }"#);
+        assert_eq!(out.trim(), "ok");
+    }
+
+    #[test]
+    fn test_try_catch_division_zero() {
+        let (_, out) = run_with_output(r#"try { x = (1 / 0) ; echo "nope" } catch $e { echo "caught: $e" }"#);
+        assert_eq!(out.trim(), "caught: erreur: division par zéro");
+    }
+
+    #[test]
+    fn test_try_catch_bad_conversion() {
+        let (_, out) = run_with_output(r#"try { x = (to_int "abc") } catch $e { echo "caught" }"#);
+        assert_eq!(out.trim(), "caught");
+    }
+
+    #[test]
+    fn test_try_catch_fn_not_found() {
+        let (_, out) = run_with_output(r#"try { x = (inexistante 1 2) } catch $e { echo "ok: $e" }"#);
+        assert!(out.trim().starts_with("ok:"));
+    }
+
+    // --- match patterns enrichis ---
+
+    #[test]
+    fn test_match_or_pattern() {
+        let (_, out) = run_with_output(r#"x = 2 ; match $x { 1 | 2 | 3 => { echo "petit" } _ => { echo "autre" } }"#);
+        assert_eq!(out.trim(), "petit");
+    }
+
+    #[test]
+    fn test_match_or_pattern_no_match() {
+        let (_, out) = run_with_output(r#"x = 5 ; match $x { 1 | 2 | 3 => { echo "petit" } _ => { echo "autre" } }"#);
+        assert_eq!(out.trim(), "autre");
+    }
+
+    #[test]
+    fn test_match_range_pattern() {
+        let (_, out) = run_with_output(r#"x = 7 ; match $x { (1..5) => { echo "bas" } (6..10) => { echo "moyen" } _ => { echo "haut" } }"#);
+        assert_eq!(out.trim(), "moyen");
+    }
+
+    #[test]
+    fn test_match_guard_pattern() {
+        let (_, out) = run_with_output(r#"x = 42 ; match $x { n if ($n > 100) => { echo "grand" } n if ($n > 10) => { echo "moyen" } _ => { echo "petit" } }"#);
+        assert_eq!(out.trim(), "moyen");
     }
 }

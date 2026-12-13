@@ -280,6 +280,76 @@ match $lang {
 }
 ```
 
+#### Patterns enrichis
+
+**Ou-pattern** (`|`) : matcher plusieurs valeurs :
+
+```sh
+match $x {
+    1 | 2 | 3 => { echo "petit" }
+    _ => { echo "autre" }
+}
+```
+
+**Range** (`..`) : matcher un intervalle (utiliser des parenthèses en mode commande) :
+
+```sh
+match $x {
+    (1..5) => { echo "bas" }
+    (6..10) => { echo "moyen" }
+    _ => { echo "haut" }
+}
+```
+
+**Guard** (`if`) : binding + condition :
+
+```sh
+match $x {
+    n if ($n > 100) => { echo "grand: $n" }
+    n if ($n > 10) => { echo "moyen: $n" }
+    _ => { echo "petit" }
+}
+```
+
+### try / catch
+
+Gestion d'erreurs. Le bloc `try` capture les erreurs (division par zéro, conversion ratée, fonction introuvable, etc.). La variable du `catch` contient le message d'erreur.
+
+```sh
+try {
+    x = (1 / 0)
+    echo "jamais affiché"
+} catch $err {
+    echo "erreur attrapée: $err"
+}
+```
+
+```sh
+try {
+    x = (to_int "pas un nombre")
+} catch $e {
+    echo "conversion impossible: $e"
+}
+```
+
+### If-expression
+
+`if` peut être utilisé comme expression pour assigner une valeur conditionnellement :
+
+```sh
+x = if ($age >= 18) { "majeur" } else { "mineur" }
+status = if ($count > 0) { "non vide" } else { "vide" }
+```
+
+### Opérateur ternaire
+
+Syntaxe compacte pour les conditions en expression :
+
+```sh
+x = ($condition ? "oui" : "non")
+label = (($count > 1) ? "éléments" : "élément")
+```
+
 ## Fonctions
 
 ### Déclaration
@@ -451,6 +521,12 @@ Transforme chaque élément.
 
 ```sh
 (1..5) | map ($it * 2)
+```
+
+Avec une lambda :
+
+```sh
+[1, 2, 3] | map {|x| return ($x * 10)}    # [10, 20, 30]
 ```
 
 ### count
@@ -1017,7 +1093,7 @@ x = 1 ; y = 2 ; echo ($x + $y)
 ## Résumé de la syntaxe
 
 ```
-instruction  = assignation | destruct | pipeline | if | for | while | fn | match | return
+instruction  = assignation | destruct | pipeline | if | for | while | fn | match | try | return
 assignation  = IDENT '=' expr | IDENT ('+' | '-' | '*' | '/' | '%') '=' expr
 pipeline     = étape ('|' étape)* redirection?
 redirection  = '->' CIBLE | '->>' CIBLE
@@ -1025,7 +1101,7 @@ redirection  = '->' CIBLE | '->>' CIBLE
 commande     = NOM arg*
 arg          = MOT | VAR | CHAÎNE | '(' expr ')' | '...' VAR
 expression   = '(' expr ')'
-valeur       = expression | tableau | map | littéral | VARIABLE | MOT
+valeur       = expression | tableau | map | littéral | VARIABLE | MOT | if_expr
 tableau      = '[' (expr (',' expr)*)? ']'
 map          = '{' (CLÉ ':' expr (',' CLÉ ':' expr)*)? '}'
 postfix      = primaire ('[' expr ']')*
@@ -1038,7 +1114,10 @@ return       = 'return' expr?
 break        = 'break'
 continue     = 'continue'
 match        = 'match' expr '{' (pattern '=>' bloc)* '}'
-pattern      = expr | '_'
+pattern      = expr | '_' | pattern '|' pattern | expr '..' expr | IDENT 'if' expr
+try          = 'try' bloc 'catch' VAR bloc
+if_expr      = 'if' '(' expr ')' '{' expr '}' 'else' '{' expr '}'
+ternaire     = expr '?' expr ':' expr
 commentaire  = '#' .*
 if           = 'if' condition bloc ('else' (if | bloc))?
 condition    = expr                        # sans parenthèses obligatoires

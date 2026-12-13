@@ -242,6 +242,10 @@ impl Lexer {
                 self.advance();
                 Ok(Token::Dot)
             }
+            '?' => {
+                self.advance();
+                Ok(Token::Question)
+            }
             c if c.is_alphabetic() || c == '_' => self.lex_ident(),
             c => Err(format!("caractère inattendu '{}'", c)),
         }
@@ -319,6 +323,8 @@ impl Lexer {
             "continue" => Token::Continue,
             "source" => Token::Source,
             "match" => Token::Match,
+            "try" => Token::Try,
+            "catch" => Token::Catch,
             "_" => Token::Underscore,
             _ => fallback(word.to_string()),
         }

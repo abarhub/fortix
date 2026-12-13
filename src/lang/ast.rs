@@ -44,6 +44,11 @@ pub enum Stmt {
     Break,
     Continue,
     Source(Expr),
+    TryCatch {
+        try_block: Block,
+        catch_var: String,
+        catch_block: Block,
+    },
     Match {
         expr: Expr,
         arms: Vec<MatchArm>,
@@ -60,6 +65,9 @@ pub struct MatchArm {
 pub enum MatchPattern {
     Value(Expr),
     Wildcard,
+    Or(Vec<MatchPattern>),
+    Range(Expr, Expr),
+    Guard { name: String, cond: Expr },
 }
 
 #[derive(Debug, Clone)]
@@ -77,6 +85,7 @@ pub enum PipeStep {
     Where(Expr),
     WhereLambda(Expr),
     Map(Expr),
+    MapLambda(Expr),
     Count,
 }
 
@@ -139,6 +148,16 @@ pub enum Expr {
     },
     PipeExpr(Pipeline),
     Spread(Box<Expr>),
+    IfExpr {
+        cond: Box<Expr>,
+        then_expr: Box<Expr>,
+        else_expr: Box<Expr>,
+    },
+    Ternary {
+        cond: Box<Expr>,
+        then_expr: Box<Expr>,
+        else_expr: Box<Expr>,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
