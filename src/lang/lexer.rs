@@ -252,6 +252,13 @@ impl Lexer {
         while self.pos < self.input.len() && !Self::is_break_char(self.ch()) {
             self.advance();
         }
+        // --flag=value : consume '=' and value as part of the word
+        if self.ch() == '=' && self.pos >= start + 3 && self.input[start] == '-' && self.input[start + 1] == '-' {
+            self.advance(); // consume '='
+            while self.pos < self.input.len() && !Self::is_break_char(self.ch()) {
+                self.advance();
+            }
+        }
         if self.ch() == ':' && self.peek_ch().is_alphanumeric() {
             self.advance(); // consume ':'
             while self.pos < self.input.len() && !Self::is_break_char(self.ch()) {
@@ -664,6 +671,34 @@ mod tests {
         assert_eq!(
             tokens,
             vec![Token::Each, Token::Where, Token::Map, Token::Count, Token::Eof]
+        );
+    }
+
+    #[test]
+    fn flags_short_and_long() {
+        let tokens = lex("ls -l -a");
+        assert_eq!(
+            tokens,
+            vec![
+                Token::Word("ls".into()),
+                Token::Word("-l".into()),
+                Token::Word("-a".into()),
+                Token::Eof
+            ]
+        );
+    }
+
+    #[test]
+    fn flags_double_dash() {
+        let tokens = lex("cmd --verbose --output=file.txt");
+        assert_eq!(
+            tokens,
+            vec![
+                Token::Word("cmd".into()),
+                Token::Word("--verbose".into()),
+                Token::Word("--output=file.txt".into()),
+                Token::Eof
+            ]
         );
     }
 

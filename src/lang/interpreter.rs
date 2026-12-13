@@ -716,7 +716,19 @@ impl Interpreter {
                     fs.cat_str(&path)
                 }
             }
-            "ls" => fs.list_str(cwd),
+            "ls" => {
+                let mut long = false;
+                let mut target = cwd.clone();
+                for a in &args {
+                    if a == "-l" || a == "--long" {
+                        long = true;
+                    } else if !a.starts_with('-') {
+                        target = normalize(cwd, a);
+                        if !target.ends_with('/') { target.push('/'); }
+                    }
+                }
+                if long { fs.list_long(&target) } else { fs.list_str(&target) }
+            }
             "cd" => {
                 if let Some(target) = args.first() {
                     let mut new_dir = normalize(cwd, target);
@@ -2493,5 +2505,54 @@ mod tests {
     fn test_pipe_where_head() {
         let (_, out) = run_with_output("(1..20) | where ($it % 2 == 0) | head 3");
         assert_eq!(out.trim(), "2\n4\n6");
+    }
+
+    fn run_with_fs(input: &str, setup: impl FnOnce(&mut Filesystem)) -> (Interpreter, String) {
+        let mut interp = Interpreter::new();
+        let mut fs = Filesystem::create();
+        setup(&mut fs);
+        let mut cwd = String::from("/");
+        let tokens = Lexer::new(input).tokenize().unwrap();
+        let stmts = Parser::new(tokens).parse_program().unwrap();
+        let output = interp.exec_block_capture(&stmts, &mut fs, &mut cwd, "", "");
+        (interp, output)
+    }
+
+    #[test]
+    fn test_ls_basic() {
+        let (_, out) = run_with_fs("ls", |fs| { fs.write_file("/test.txt", b"hello"); });
+        assert!(out.contains("test.txt"));
+    }
+
+    #[test]
+    fn test_ls_long() {
+        let (_, out) = run_with_fs("ls -l", |fs| { fs.write_file("/test.txt", b"hello"); });
+        assert!(out.contains("test.txt"));
+        assert!(out.contains("5")); // file size
+    }
+
+    #[test]
+    fn test_ls_path() {
+        let (_, out) = run_with_fs("ls /sub", |fs| { fs.write_file("/sub/file.txt", b"data"); });
+        assert!(out.contains("file.txt"));
+    }
+
+    #[test]
+    fn test_ls_long_dir() {
+        let (_, out) = run_with_fs("ls -l", |fs| { fs.write_file("/dir/a.txt", b"abc"); });
+        assert!(out.contains("dir/"));
+        assert!(out.contains("d")); // directory marker
+    }
+
+    #[test]
+    fn test_flags_passed_to_function() {
+        let (_, out) = run_with_output("fn show(a b) { echo \"$a $b\" } ; show --verbose hello");
+        assert_eq!(out.trim(), "--verbose hello");
+    }
+
+    #[test]
+    fn test_flags_with_equals() {
+        let (_, out) = run_with_output("fn show(a) { echo $a } ; show --output=file.txt");
+        assert_eq!(out.trim(), "--output=file.txt");
     }
 }

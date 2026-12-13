@@ -393,11 +393,34 @@ echo "ajout" ->> /fichier.txt
 | `echo args...` | Affiche les arguments séparés par des espaces |
 | `cat fichier` | Affiche le contenu d'un fichier |
 | `cat` (sans arg) | Passe l'entrée du pipe |
-| `ls` | Liste les fichiers du répertoire courant |
+| `ls [chemin]` | Liste les fichiers du répertoire (courant par défaut) |
+| `ls -l [chemin]` | Format long : type, taille, date, nom |
 | `cd chemin` | Change le répertoire courant |
 | `pwd` | Affiche le répertoire courant |
 | `rm fichier` | Supprime un fichier |
 | `exit` | Quitte le shell |
+
+## Flags et options
+
+Les flags Unix sont supportés en mode commande. Ils sont passés comme arguments texte aux commandes et aux fonctions.
+
+```sh
+ls -l                          # format long
+ls -l /home                    # format long d'un répertoire
+cmd --verbose --output=file.txt
+```
+
+Les flags courts (`-l`, `-a`) et longs (`--verbose`, `--output=valeur`) sont reconnus. Les fonctions utilisateur les reçoivent comme des chaînes :
+
+```sh
+fn process(input flag) {
+    if ($flag == "--upper") {
+        return (upper $input)
+    }
+    return $input
+}
+process "hello" --upper    # HELLO
+```
 
 ## Namespaces
 

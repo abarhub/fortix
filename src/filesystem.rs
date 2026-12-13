@@ -284,9 +284,9 @@ impl Filesystem {
         }
     }
 
-    pub fn list_str(&self, cwd: &str) -> String {
+    pub fn list_entries(&self, cwd: &str) -> Vec<(String, Option<u64>, Option<u64>)> {
         let count = self.inode_count();
-        let mut entries: Vec<(String, Option<u64>)> = Vec::new();
+        let mut entries: Vec<(String, Option<u64>, Option<u64>)> = Vec::new();
 
         for i in 0..count {
             if !self.bmp_get(INODE_BMP_BLOCK, i) { continue; }
@@ -297,9 +297,10 @@ impl Filesystem {
                 if rest.is_empty() { continue; }
                 if let Some(slash) = rest.find('/') {
                     let dir_name = format!("{}/", &rest[..slash]);
-                    if !entries.iter().any(|(n, _)| n == &dir_name) {
+                    if !entries.iter().any(|(n, _, _)| n == &dir_name) {
                         let dir_prefix = format!("{}{}", cwd, &rest[..=slash]);
                         let mut latest: Option<u64> = None;
+                        let mut total_size: u64 = 0;
                         for j in 0..count {
                             if !self.bmp_get(INODE_BMP_BLOCK, j) { continue; }
                             let ino2 = self.read_inode(j);
@@ -308,21 +309,41 @@ impl Filesystem {
                                     Some(l) => l.max(ino2.modified),
                                     None => ino2.modified,
                                 });
+                                total_size += ino2.size as u64;
                             }
                         }
-                        entries.push((dir_name, latest));
+                        entries.push((dir_name, latest, Some(total_size)));
                     }
                 } else {
-                    entries.push((rest.to_string(), Some(inode.modified)));
+                    entries.push((rest.to_string(), Some(inode.modified), Some(inode.size as u64)));
                 }
             }
         }
+        entries
+    }
 
+    pub fn list_str(&self, cwd: &str) -> String {
+        let entries = self.list_entries(cwd);
         let mut output = String::new();
-        for (name, modified) in &entries {
+        for (name, modified, _) in &entries {
             match modified {
                 Some(ts) => output.push_str(&format!("{}  {}\n", format_ts(*ts), name)),
                 None => output.push_str(&format!("{:>16}  {}\n", "", name)),
+            }
+        }
+        output
+    }
+
+    pub fn list_long(&self, cwd: &str) -> String {
+        let entries = self.list_entries(cwd);
+        let mut output = String::new();
+        for (name, modified, size) in &entries {
+            let sz = size.unwrap_or(0);
+            let is_dir = name.ends_with('/');
+            let kind = if is_dir { "d" } else { "-" };
+            match modified {
+                Some(ts) => output.push_str(&format!("{} {:>8}  {}  {}\n", kind, sz, format_ts(*ts), name)),
+                None => output.push_str(&format!("{} {:>8}  {:>16}  {}\n", kind, sz, "", name)),
             }
         }
         output
