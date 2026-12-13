@@ -70,6 +70,7 @@ impl Parser {
                 let path = self.parse_value()?;
                 Ok(Stmt::Source(path))
             }
+            Token::Match => self.parse_match(),
             _ => {
                 if self.is_compound_assign() {
                     self.parse_compound_assign()
@@ -201,6 +202,9 @@ impl Parser {
             }
             Token::LBrace => {
                 self.advance();
+                if *self.peek() == Token::Pipe {
+                    return self.parse_short_lambda();
+                }
                 let mut entries = Vec::new();
                 if *self.peek() != Token::RBrace {
                     let key = self.parse_map_key()?;
@@ -266,6 +270,49 @@ impl Parser {
             then_block,
             else_block,
         })
+    }
+
+    fn parse_short_lambda(&mut self) -> Result<Expr, String> {
+        self.advance(); // consume opening |
+        let mut params = Vec::new();
+        while *self.peek() != Token::Pipe {
+            match self.advance() {
+                Token::Ident(name) | Token::Word(name) => params.push((name, None)),
+                Token::Comma => continue,
+                t => return Err(format!("paramètre attendu dans lambda, obtenu {:?}", t)),
+            }
+        }
+        self.advance(); // consume closing |
+        let mut stmts = Vec::new();
+        self.skip_terminators();
+        while *self.peek() != Token::RBrace {
+            stmts.push(self.parse_stmt()?);
+            self.skip_terminators();
+        }
+        self.expect(&Token::RBrace)?;
+        Ok(Expr::Closure { params, body: stmts })
+    }
+
+    fn parse_match(&mut self) -> Result<Stmt, String> {
+        self.advance(); // consume 'match'
+        let expr = self.parse_value()?;
+        self.expect(&Token::LBrace)?;
+        let mut arms = Vec::new();
+        self.skip_terminators();
+        while *self.peek() != Token::RBrace {
+            let pattern = if *self.peek() == Token::Underscore {
+                self.advance();
+                MatchPattern::Wildcard
+            } else {
+                MatchPattern::Value(self.parse_expr()?)
+            };
+            self.expect(&Token::FatArrow)?;
+            let body = self.parse_block()?;
+            arms.push(MatchArm { pattern, body });
+            self.skip_terminators();
+        }
+        self.expect(&Token::RBrace)?;
+        Ok(Stmt::Match { expr, arms })
     }
 
     fn parse_for(&mut self) -> Result<Stmt, String> {
@@ -404,11 +451,29 @@ impl Parser {
         match self.peek() {
             Token::Each => {
                 self.advance();
+                if *self.peek() == Token::LBrace {
+                    let saved = self.pos;
+                    self.advance();
+                    if *self.peek() == Token::Pipe {
+                        let lambda = self.parse_short_lambda()?;
+                        return Ok(PipeStep::EachLambda(lambda));
+                    }
+                    self.pos = saved;
+                }
                 let body = self.parse_block()?;
                 Ok(PipeStep::Each(body))
             }
             Token::Where => {
                 self.advance();
+                if *self.peek() == Token::LBrace {
+                    let saved = self.pos;
+                    self.advance();
+                    if *self.peek() == Token::Pipe {
+                        let lambda = self.parse_short_lambda()?;
+                        return Ok(PipeStep::WhereLambda(lambda));
+                    }
+                    self.pos = saved;
+                }
                 self.expect(&Token::LParen)?;
                 let cond = self.parse_expr()?;
                 self.expect(&Token::RParen)?;
@@ -530,6 +595,13 @@ impl Parser {
                     let expr = self.parse_expr()?;
                     self.expect(&Token::RParen)?;
                     args.push(Arg::Expr(expr));
+                }
+                Token::DotDotDot => {
+                    self.advance();
+                    match self.advance() {
+                        Token::Var(v) => args.push(Arg::Spread(v)),
+                        t => return Err(format!("variable attendue après '...', obtenu {:?}", t)),
+                    }
                 }
                 _ => break,
             }
@@ -787,6 +859,9 @@ impl Parser {
             }
             Token::LBrace => {
                 self.advance();
+                if *self.peek() == Token::Pipe {
+                    return self.parse_short_lambda();
+                }
                 let mut entries = Vec::new();
                 if *self.peek() != Token::RBrace {
                     let key = self.parse_map_key()?;
@@ -824,6 +899,11 @@ impl Parser {
                         | Token::Minus | Token::Not | Token::LBracket
                         | Token::LBrace | Token::Fn => {
                             args.push(self.parse_unary()?);
+                        }
+                        Token::DotDotDot => {
+                            self.advance();
+                            let expr = self.parse_unary()?;
+                            args.push(Expr::Spread(Box::new(expr)));
                         }
                         _ => break,
                     }

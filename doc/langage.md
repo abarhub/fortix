@@ -199,6 +199,31 @@ for i in (1..5) {
 }
 ```
 
+### match
+
+Pattern matching sur une valeur. Chaque branche utilise `=>` suivi d'un bloc. `_` est le wildcard (cas par défaut).
+
+```sh
+x = 2
+match $x {
+    1 => { echo "un" }
+    2 => { echo "deux" }
+    3 => { echo "trois" }
+    _ => { echo "autre" }
+}
+```
+
+Fonctionne avec tous les types (entiers, chaînes, booléens, etc.) :
+
+```sh
+lang = "fr"
+match $lang {
+    "fr" => { echo "Bonjour" }
+    "en" => { echo "Hello" }
+    _ => { echo "?" }
+}
+```
+
 ## Fonctions
 
 ### Déclaration
@@ -282,6 +307,49 @@ r = (apply $double 7)   # 14
 ```
 
 Les closures sont appelées comme des fonctions normales, par leur nom de variable (sans `$`) en contexte expression ou commande.
+
+### Lambdas courtes
+
+Syntaxe abrégée pour les closures avec `{|params| body}` :
+
+```sh
+double = {|x| return ($x * 2)}
+echo (to_str (double 5))    # 10
+
+add = {|a, b| return ($a + $b)}
+echo (to_str (add 3 7))    # 10
+```
+
+Les lambdas sont particulièrement utiles dans les pipelines avec `each` et `where` :
+
+```sh
+[1, 2, 3] | each {|x| return ($x * 10)}    # [10, 20, 30]
+[1, 2, 3, 4, 5] | where {|x| return ($x > 3)}  # [4, 5]
+```
+
+### Spread (`...`)
+
+L'opérateur spread `...` déploie un tableau en arguments individuels :
+
+```sh
+args = ["hello", "world"]
+echo ...$args              # hello world
+
+fn add(a b) { return ($a + $b) }
+nums = [3, 4]
+r = (add ...$nums)         # 7
+
+# Mélange avec d'autres arguments
+rest = ["b", "c"]
+echo "a" ...$rest "d"     # a b c d
+```
+
+Le spread fonctionne aussi dans les appels de fonctions en contexte expression :
+
+```sh
+params = [1, 2]
+result = (add ...$params)
+```
 
 ## Commentaires
 
@@ -841,12 +909,13 @@ x = 1 ; y = 2 ; echo ($x + $y)
 ## Résumé de la syntaxe
 
 ```
-instruction  = assignation | pipeline | if | for | while | fn | return
+instruction  = assignation | pipeline | if | for | while | fn | match | return
 assignation  = IDENT '=' expr | IDENT ('+' | '-' | '*' | '/' | '%') '=' expr
 pipeline     = étape ('|' étape)* redirection?
 redirection  = '->' CIBLE | '->>' CIBLE
 étape        = commande | expression | each | where | map | count
 commande     = NOM arg*
+arg          = MOT | VAR | CHAÎNE | '(' expr ')' | '...' VAR
 expression   = '(' expr ')'
 valeur       = expression | tableau | map | littéral | VARIABLE | MOT
 tableau      = '[' (expr (',' expr)*)? ']'
@@ -855,10 +924,13 @@ postfix      = primaire ('[' expr ']')*
 fn           = 'fn' NOM '(' params ')' bloc
 native       = 'native' NOM '(' params ')'
 closure      = 'fn' '(' params ')' bloc
+lambda       = '{' '|' params '|' instruction* '}'
 params       = (IDENT ('=' valeur)?)*
 return       = 'return' expr?
 break        = 'break'
 continue     = 'continue'
+match        = 'match' expr '{' (pattern '=>' bloc)* '}'
+pattern      = expr | '_'
 commentaire  = '#' .*
 if           = 'if' condition bloc ('else' (if | bloc))?
 condition    = expr                        # sans parenthèses obligatoires

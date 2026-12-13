@@ -32,6 +32,8 @@ pub enum Token {
     Break,
     Continue,
     Source,
+    Match,
+    Underscore,
 
     // Operators
     Plus,
@@ -60,8 +62,10 @@ pub enum Token {
     Semi,
     Dot,
     DotDot,
+    DotDotDot,
     Arrow,
     DArrow,
+    FatArrow,
 
     Newline,
     Eof,

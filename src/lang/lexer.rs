@@ -145,6 +145,9 @@ impl Lexer {
                 if self.ch() == '=' {
                     self.advance();
                     Ok(Token::Eq)
+                } else if self.ch() == '>' {
+                    self.advance();
+                    Ok(Token::FatArrow)
                 } else {
                     Ok(Token::Assign)
                 }
@@ -187,6 +190,15 @@ impl Lexer {
                 }
             }
             c if c.is_ascii_digit() => self.lex_number(),
+            '.' if self.paren_depth == 0
+                && self.pos + 2 < self.input.len()
+                && self.input[self.pos + 1] == '.'
+                && self.input[self.pos + 2] == '.' => {
+                self.advance();
+                self.advance();
+                self.advance();
+                Ok(Token::DotDotDot)
+            }
             _ if self.paren_depth > 0 => self.lex_expr_token(),
             _ => self.lex_word(),
         }
@@ -219,7 +231,12 @@ impl Lexer {
             '.' if self.peek_ch() == '.' => {
                 self.advance();
                 self.advance();
-                Ok(Token::DotDot)
+                if self.ch() == '.' {
+                    self.advance();
+                    Ok(Token::DotDotDot)
+                } else {
+                    Ok(Token::DotDot)
+                }
             }
             '.' => {
                 self.advance();
@@ -301,6 +318,8 @@ impl Lexer {
             "break" => Token::Break,
             "continue" => Token::Continue,
             "source" => Token::Source,
+            "match" => Token::Match,
+            "_" => Token::Underscore,
             _ => fallback(word.to_string()),
         }
     }

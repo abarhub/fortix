@@ -334,6 +334,32 @@ impl Interpreter {
                 }
                 String::new()
             }
+            Stmt::Match { expr, arms } => {
+                match self.eval_expr(expr, fs, cwd, disk_path, password) {
+                    Ok(val) => {
+                        let mut matched = false;
+                        for arm in arms {
+                            let matches = match &arm.pattern {
+                                MatchPattern::Wildcard => true,
+                                MatchPattern::Value(pat_expr) => {
+                                    match self.eval_expr(pat_expr, fs, cwd, disk_path, password) {
+                                        Ok(pat_val) => val == pat_val,
+                                        Err(e) => { eprintln!("erreur match: {}", e); false }
+                                    }
+                                }
+                            };
+                            if matches {
+                                self.exec_block(&arm.body, fs, cwd, disk_path, password);
+                                matched = true;
+                                break;
+                            }
+                        }
+                        let _ = matched;
+                    }
+                    Err(e) => eprintln!("erreur match: {}", e),
+                }
+                String::new()
+            }
         }
     }
 
@@ -476,6 +502,38 @@ impl Interpreter {
                 }
                 PipeData::Stream(filtered)
             }
+            PipeStep::EachLambda(closure_expr) => {
+                let stream = input.to_stream();
+                let mut outputs = Vec::new();
+                let closure = self.eval_expr(closure_expr, fs, cwd, disk_path, password).unwrap_or(Value::Str(String::new()));
+                for val in stream {
+                    if let Value::Fn { ref params, ref body } = closure {
+                        let args = vec![val];
+                        match self.call_closure(params, body, args, fs, cwd, disk_path, password) {
+                            Ok(v) => outputs.push(v),
+                            Err(e) => eprintln!("erreur: {}", e),
+                        }
+                    }
+                    if self.should_exit || self.returning { break; }
+                }
+                PipeData::Stream(outputs)
+            }
+            PipeStep::WhereLambda(closure_expr) => {
+                let stream = input.to_stream();
+                let mut filtered = Vec::new();
+                let closure = self.eval_expr(closure_expr, fs, cwd, disk_path, password).unwrap_or(Value::Str(String::new()));
+                for val in stream {
+                    if let Value::Fn { ref params, ref body } = closure {
+                        let args = vec![val.clone()];
+                        match self.call_closure(params, body, args, fs, cwd, disk_path, password) {
+                            Ok(v) if v.is_truthy() => filtered.push(val),
+                            Err(e) => eprintln!("erreur: {}", e),
+                            _ => {}
+                        }
+                    }
+                }
+                PipeData::Stream(filtered)
+            }
             PipeStep::Map(expr) => {
                 let stream = input.to_stream();
                 let mut mapped = Vec::new();
@@ -576,7 +634,17 @@ impl Interpreter {
     ) -> String {
         let mut args: Vec<String> = Vec::new();
         for a in &cmd.args {
-            args.push(self.resolve_arg(a, fs, cwd, disk_path, password));
+            if let Arg::Spread(name) = a {
+                if let Value::Stream(items) = self.get_var(name) {
+                    for item in &items {
+                        args.push(item.to_string());
+                    }
+                } else {
+                    args.push(self.get_var(name).to_string());
+                }
+            } else {
+                args.push(self.resolve_arg(a, fs, cwd, disk_path, password));
+            }
         }
 
         let arg_values = self.resolve_args_as_values(&cmd.args, fs, cwd, disk_path, password);
@@ -823,6 +891,7 @@ impl Interpreter {
                     String::new()
                 }
             },
+            Arg::Spread(name) => self.get_var(name).to_string(),
         }
     }
 
@@ -836,25 +905,31 @@ impl Interpreter {
     ) -> Vec<Value> {
         let mut values = Vec::new();
         for a in args {
-            let val = match a {
-                Arg::Var(name) => self.get_var(name),
-                Arg::Expr(expr) => self.eval_expr(expr, fs, cwd, disk_path, password).unwrap_or(Value::Str(String::new())),
+            match a {
+                Arg::Spread(name) => {
+                    if let Value::Stream(items) = self.get_var(name) {
+                        values.extend(items);
+                    } else {
+                        values.push(self.get_var(name));
+                    }
+                }
+                Arg::Var(name) => values.push(self.get_var(name)),
+                Arg::Expr(expr) => values.push(self.eval_expr(expr, fs, cwd, disk_path, password).unwrap_or(Value::Str(String::new()))),
                 other => {
                     let s = self.resolve_arg(other, fs, cwd, disk_path, password);
                     if let Ok(n) = s.parse::<i64>() {
-                        Value::Int(n)
+                        values.push(Value::Int(n));
                     } else if let Ok(f) = s.parse::<f64>() {
-                        Value::Float(f)
+                        values.push(Value::Float(f));
                     } else if s == "true" {
-                        Value::Bool(true)
+                        values.push(Value::Bool(true));
                     } else if s == "false" {
-                        Value::Bool(false)
+                        values.push(Value::Bool(false));
                     } else {
-                        Value::Str(s)
+                        values.push(Value::Str(s));
                     }
                 }
-            };
-            values.push(val);
+            }
         }
         values
     }
@@ -1031,7 +1106,16 @@ impl Interpreter {
             Expr::Call { name, args } => {
                 let mut arg_values = Vec::new();
                 for a in args {
-                    arg_values.push(self.eval_expr(a, fs, cwd, disk_path, password)?);
+                    if let Expr::Spread(inner) = a {
+                        let val = self.eval_expr(inner, fs, cwd, disk_path, password)?;
+                        if let Value::Stream(items) = val {
+                            arg_values.extend(items);
+                        } else {
+                            arg_values.push(val);
+                        }
+                    } else {
+                        arg_values.push(self.eval_expr(a, fs, cwd, disk_path, password)?);
+                    }
                 }
                 // user function priority (no namespace)
                 if !name.contains(':') && self.functions.contains_key(name) {
@@ -1120,6 +1204,9 @@ impl Interpreter {
             Expr::PipeExpr(pipeline) => {
                 let data = self.exec_pipeline_data(pipeline, fs, cwd, disk_path, password);
                 Ok(data.to_value().unwrap_or(Value::Str(String::new())))
+            }
+            Expr::Spread(inner) => {
+                self.eval_expr(inner, fs, cwd, disk_path, password)
             }
         }
     }
@@ -2766,5 +2853,71 @@ mod tests {
             },
         );
         assert_eq!(out.trim(), "hi");
+    }
+
+    #[test]
+    fn test_match_basic() {
+        let (_, out) = run_with_output(r#"x = 2 ; match $x { 1 => { echo "un" } 2 => { echo "deux" } _ => { echo "autre" } }"#);
+        assert_eq!(out.trim(), "deux");
+    }
+
+    #[test]
+    fn test_match_wildcard() {
+        let (_, out) = run_with_output(r#"x = 99 ; match $x { 1 => { echo "un" } _ => { echo "autre" } }"#);
+        assert_eq!(out.trim(), "autre");
+    }
+
+    #[test]
+    fn test_match_string() {
+        let (_, out) = run_with_output(r#"s = "hello" ; match $s { "hi" => { echo "salut" } "hello" => { echo "bonjour" } _ => { echo "?" } }"#);
+        assert_eq!(out.trim(), "bonjour");
+    }
+
+    #[test]
+    fn test_match_no_match() {
+        let (_, out) = run_with_output(r#"x = 5 ; match $x { 1 => { echo "un" } 2 => { echo "deux" } }"#);
+        assert_eq!(out.trim(), "");
+    }
+
+    #[test]
+    fn test_spread_echo() {
+        let (_, out) = run_with_output(r#"a = ["hello", "world"] ; echo ...$a"#);
+        assert_eq!(out.trim(), "hello world");
+    }
+
+    #[test]
+    fn test_spread_fn_call() {
+        let (_, out) = run_with_output(r#"fn add(a b) { return ($a + $b) } ; args = [3, 4] ; echo (to_str (add ...$args))"#);
+        assert_eq!(out.trim(), "7");
+    }
+
+    #[test]
+    fn test_spread_mixed() {
+        let (_, out) = run_with_output(r#"rest = ["b", "c"] ; echo "a" ...$rest "d""#);
+        assert_eq!(out.trim(), "a b c d");
+    }
+
+    #[test]
+    fn test_lambda_basic() {
+        let (_, out) = run_with_output(r#"double = {|x| return ($x * 2)} ; echo (to_str (double 5))"#);
+        assert_eq!(out.trim(), "10");
+    }
+
+    #[test]
+    fn test_lambda_in_pipeline() {
+        let (_, out) = run_with_output(r#"r = ([1, 2, 3] | each {|x| return ($x + 10)}) ; echo $r"#);
+        assert_eq!(out.trim(), "[11, 12, 13]");
+    }
+
+    #[test]
+    fn test_lambda_two_params() {
+        let (_, out) = run_with_output(r#"add = {|a, b| return ($a + $b)} ; echo (to_str (add 3 7))"#);
+        assert_eq!(out.trim(), "10");
+    }
+
+    #[test]
+    fn test_lambda_where() {
+        let (_, out) = run_with_output(r#"r = ([1, 2, 3, 4, 5] | where {|x| return ($x > 3)}) ; echo $r"#);
+        assert_eq!(out.trim(), "[4, 5]");
     }
 }

@@ -35,6 +35,22 @@ pub enum Stmt {
     Break,
     Continue,
     Source(Expr),
+    Match {
+        expr: Expr,
+        arms: Vec<MatchArm>,
+    },
+}
+
+#[derive(Debug, Clone)]
+pub struct MatchArm {
+    pub pattern: MatchPattern,
+    pub body: Block,
+}
+
+#[derive(Debug, Clone)]
+pub enum MatchPattern {
+    Value(Expr),
+    Wildcard,
 }
 
 #[derive(Debug, Clone)]
@@ -48,7 +64,9 @@ pub enum PipeStep {
     Command(Command),
     Expr(Expr),
     Each(Block),
+    EachLambda(Expr),
     Where(Expr),
+    WhereLambda(Expr),
     Map(Expr),
     Count,
 }
@@ -66,6 +84,7 @@ pub enum Arg {
     InterpStr(String),
     Var(String),
     Expr(Expr),
+    Spread(String),
 }
 
 #[derive(Debug, Clone)]
@@ -110,6 +129,7 @@ pub enum Expr {
         body: Block,
     },
     PipeExpr(Pipeline),
+    Spread(Box<Expr>),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
