@@ -71,6 +71,8 @@ impl Parser {
                 Ok(Stmt::Source(path))
             }
             Token::Match => self.parse_match(),
+            Token::LBracket if self.is_destruct_array() => self.parse_destruct_array(),
+            Token::LBrace if self.is_destruct_map() => self.parse_destruct_map(),
             _ => {
                 if self.is_compound_assign() {
                     self.parse_compound_assign()
@@ -135,6 +137,60 @@ impl Parser {
         self.expect(&Token::Assign)?;
         let value = self.parse_expr()?;
         Ok(Stmt::Assign { name, value })
+    }
+
+    fn is_destruct_array(&self) -> bool {
+        let mut i = 1;
+        loop {
+            match &self.tokens.get(self.pos + i) {
+                Some(Token::Word(_)) | Some(Token::Ident(_)) | Some(Token::Comma) => i += 1,
+                Some(Token::RBracket) => return matches!(self.tokens.get(self.pos + i + 1), Some(Token::Assign)),
+                _ => return false,
+            }
+        }
+    }
+
+    fn is_destruct_map(&self) -> bool {
+        let mut i = 1;
+        loop {
+            match &self.tokens.get(self.pos + i) {
+                Some(Token::Word(_)) | Some(Token::Ident(_)) | Some(Token::Comma) => i += 1,
+                Some(Token::RBrace) => return matches!(self.tokens.get(self.pos + i + 1), Some(Token::Assign)),
+                _ => return false,
+            }
+        }
+    }
+
+    fn parse_destruct_array(&mut self) -> Result<Stmt, String> {
+        self.advance(); // [
+        let mut names = Vec::new();
+        while *self.peek() != Token::RBracket {
+            match self.advance() {
+                Token::Word(n) | Token::Ident(n) => names.push(n),
+                Token::Comma => continue,
+                t => return Err(format!("nom de variable attendu dans destructuring, obtenu {:?}", t)),
+            }
+        }
+        self.expect(&Token::RBracket)?;
+        self.expect(&Token::Assign)?;
+        let value = self.parse_expr()?;
+        Ok(Stmt::DestructArray { names, value })
+    }
+
+    fn parse_destruct_map(&mut self) -> Result<Stmt, String> {
+        self.advance(); // {
+        let mut keys = Vec::new();
+        while *self.peek() != Token::RBrace {
+            match self.advance() {
+                Token::Word(n) | Token::Ident(n) => keys.push(n),
+                Token::Comma => continue,
+                t => return Err(format!("nom de clé attendu dans destructuring, obtenu {:?}", t)),
+            }
+        }
+        self.expect(&Token::RBrace)?;
+        self.expect(&Token::Assign)?;
+        let value = self.parse_expr()?;
+        Ok(Stmt::DestructMap { keys, value })
     }
 
     fn parse_value(&mut self) -> Result<Expr, String> {
@@ -321,10 +377,24 @@ impl Parser {
             Token::Word(w) | Token::Ident(w) => w,
             t => return Err(format!("nom de variable attendu après 'for', obtenu {:?}", t)),
         };
+        let index_var = if *self.peek() == Token::Comma {
+            self.advance();
+            let val_var = match self.advance() {
+                Token::Word(w) | Token::Ident(w) => w,
+                t => return Err(format!("nom de variable attendu après ',', obtenu {:?}", t)),
+            };
+            Some((var.clone(), val_var))
+        } else {
+            None
+        };
         self.expect(&Token::In)?;
         let iter = self.parse_value()?;
         let body = self.parse_block()?;
-        Ok(Stmt::For { var, iter, body })
+        if let Some((idx, val)) = index_var {
+            Ok(Stmt::For { var: val, index_var: Some(idx), iter, body })
+        } else {
+            Ok(Stmt::For { var, index_var: None, iter, body })
+        }
     }
 
     fn parse_while(&mut self) -> Result<Stmt, String> {
@@ -1023,9 +1093,10 @@ mod tests {
         let stmts = parse("for i in (1..10) { echo $i }");
         match &stmts[0] {
             Stmt::For {
-                var, iter, body,
+                var, index_var, iter, body,
             } => {
                 assert_eq!(var, "i");
+                assert!(index_var.is_none());
                 assert!(matches!(iter, Expr::Range { .. }));
                 assert_eq!(body.len(), 1);
             }

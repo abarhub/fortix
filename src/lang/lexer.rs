@@ -345,66 +345,77 @@ impl Lexer {
 
     fn lex_double_string(&mut self) -> Result<Token, String> {
         self.advance(); // opening "
+        let triple = self.ch() == '"' && self.peek_ch() == '"';
+        if triple {
+            self.advance();
+            self.advance();
+            if self.ch() == '\n' { self.advance(); }
+        }
         let mut s = String::new();
         let mut has_var = false;
-        while self.pos < self.input.len() && self.ch() != '"' {
+        loop {
+            if self.pos >= self.input.len() {
+                return Err("chaîne non terminée".to_string());
+            }
+            if triple {
+                if self.ch() == '"'
+                    && self.pos + 2 < self.input.len()
+                    && self.input[self.pos + 1] == '"'
+                    && self.input[self.pos + 2] == '"'
+                {
+                    self.advance(); self.advance(); self.advance();
+                    break;
+                }
+            } else if self.ch() == '"' {
+                self.advance();
+                break;
+            }
             if self.ch() == '\\' {
                 self.advance();
                 match self.ch() {
-                    'n' => {
-                        s.push('\n');
-                        self.advance();
-                    }
-                    't' => {
-                        s.push('\t');
-                        self.advance();
-                    }
-                    '\\' => {
-                        s.push('\\');
-                        self.advance();
-                    }
-                    '"' => {
-                        s.push('"');
-                        self.advance();
-                    }
-                    '$' => {
-                        s.push('$');
-                        self.advance();
-                    }
-                    c => {
-                        s.push('\\');
-                        s.push(c);
-                        self.advance();
-                    }
+                    'n' => { s.push('\n'); self.advance(); }
+                    't' => { s.push('\t'); self.advance(); }
+                    '\\' => { s.push('\\'); self.advance(); }
+                    '"' => { s.push('"'); self.advance(); }
+                    '$' => { s.push('$'); self.advance(); }
+                    c => { s.push('\\'); s.push(c); self.advance(); }
                 }
             } else {
-                if self.ch() == '$' {
-                    has_var = true;
-                }
+                if self.ch() == '$' { has_var = true; }
                 s.push(self.advance());
             }
         }
-        if self.pos >= self.input.len() {
-            return Err("chaîne non terminée".to_string());
-        }
-        self.advance(); // closing "
-        Ok(if has_var {
-            Token::InterpStr(s)
-        } else {
-            Token::Str(s)
-        })
+        Ok(if has_var { Token::InterpStr(s) } else { Token::Str(s) })
     }
 
     fn lex_single_string(&mut self) -> Result<Token, String> {
         self.advance(); // opening '
+        let triple = self.ch() == '\'' && self.peek_ch() == '\'';
+        if triple {
+            self.advance();
+            self.advance();
+            if self.ch() == '\n' { self.advance(); }
+        }
         let mut s = String::new();
-        while self.pos < self.input.len() && self.ch() != '\'' {
+        loop {
+            if self.pos >= self.input.len() {
+                return Err("chaîne non terminée".to_string());
+            }
+            if triple {
+                if self.ch() == '\''
+                    && self.pos + 2 < self.input.len()
+                    && self.input[self.pos + 1] == '\''
+                    && self.input[self.pos + 2] == '\''
+                {
+                    self.advance(); self.advance(); self.advance();
+                    break;
+                }
+            } else if self.ch() == '\'' {
+                self.advance();
+                break;
+            }
             s.push(self.advance());
         }
-        if self.pos >= self.input.len() {
-            return Err("chaîne non terminée".to_string());
-        }
-        self.advance(); // closing '
         Ok(Token::Str(s))
     }
 

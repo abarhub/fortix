@@ -15,8 +15,17 @@ pub enum Stmt {
     },
     For {
         var: String,
+        index_var: Option<String>,
         iter: Expr,
         body: Block,
+    },
+    DestructArray {
+        names: Vec<String>,
+        value: Expr,
+    },
+    DestructMap {
+        keys: Vec<String>,
+        value: Expr,
     },
     While {
         cond: Expr,

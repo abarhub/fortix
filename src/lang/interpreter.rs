@@ -221,7 +221,7 @@ impl Interpreter {
                 }
                 String::new()
             }
-            Stmt::For { var, iter, body } => {
+            Stmt::For { var, index_var, iter, body } => {
                 let collection = match self.eval_expr(iter, fs, cwd, disk_path, password) {
                     Ok(v) => v,
                     Err(e) => {
@@ -238,7 +238,10 @@ impl Interpreter {
                         return String::new();
                     }
                 };
-                for item in items {
+                for (idx, item) in items.into_iter().enumerate() {
+                    if let Some(iv) = index_var {
+                        self.variables.insert(iv.clone(), Value::Int(idx as i64));
+                    }
                     self.variables.insert(var.clone(), item);
                     self.exec_block(body, fs, cwd, disk_path, password);
                     if self.continue_flag {
@@ -357,6 +360,35 @@ impl Interpreter {
                         let _ = matched;
                     }
                     Err(e) => eprintln!("erreur match: {}", e),
+                }
+                String::new()
+            }
+            Stmt::DestructArray { names, value } => {
+                match self.eval_expr(value, fs, cwd, disk_path, password) {
+                    Ok(Value::Stream(items)) => {
+                        for (i, name) in names.iter().enumerate() {
+                            let val = items.get(i).cloned().unwrap_or(Value::Str(String::new()));
+                            self.variables.insert(name.clone(), val);
+                        }
+                    }
+                    Ok(other) => eprintln!("destructuring: tableau attendu, obtenu {}", other.type_name()),
+                    Err(e) => eprintln!("erreur: {}", e),
+                }
+                String::new()
+            }
+            Stmt::DestructMap { keys, value } => {
+                match self.eval_expr(value, fs, cwd, disk_path, password) {
+                    Ok(Value::Map(entries)) => {
+                        for key in keys {
+                            let val = entries.iter()
+                                .find(|(k, _)| k == key)
+                                .map(|(_, v)| v.clone())
+                                .unwrap_or(Value::Str(String::new()));
+                            self.variables.insert(key.clone(), val);
+                        }
+                    }
+                    Ok(other) => eprintln!("destructuring: map attendue, obtenu {}", other.type_name()),
+                    Err(e) => eprintln!("erreur: {}", e),
                 }
                 String::new()
             }
@@ -2919,5 +2951,56 @@ mod tests {
     fn test_lambda_where() {
         let (_, out) = run_with_output(r#"r = ([1, 2, 3, 4, 5] | where {|x| return ($x > 3)}) ; echo $r"#);
         assert_eq!(out.trim(), "[4, 5]");
+    }
+
+    #[test]
+    fn test_triple_quote_double() {
+        let code = "s = \"\"\"\nhello\nworld\n\"\"\" ; echo $s";
+        let (_, out) = run_with_output(code);
+        assert_eq!(out.trim(), "hello\nworld");
+    }
+
+    #[test]
+    fn test_triple_quote_single() {
+        let code = "s = '''\nfoo\nbar\n''' ; echo $s";
+        let (_, out) = run_with_output(code);
+        assert_eq!(out.trim(), "foo\nbar");
+    }
+
+    #[test]
+    fn test_triple_quote_interp() {
+        let code = "name = \"Alice\" ; s = \"\"\"\nbonjour $name\n\"\"\" ; echo $s";
+        let (_, out) = run_with_output(code);
+        assert_eq!(out.trim(), "bonjour Alice");
+    }
+
+    #[test]
+    fn test_destruct_array() {
+        let (_, out) = run_with_output(r#"[a, b, c] = [10, 20, 30] ; echo (to_str $b)"#);
+        assert_eq!(out.trim(), "20");
+    }
+
+    #[test]
+    fn test_destruct_map() {
+        let (_, out) = run_with_output(r#"{name, age} = {name: "Alice", age: 30} ; echo "$name $age""#);
+        assert_eq!(out.trim(), "Alice 30");
+    }
+
+    #[test]
+    fn test_destruct_array_fewer() {
+        let (_, out) = run_with_output(r#"[x, y] = [1, 2, 3] ; echo (to_str ($x + $y))"#);
+        assert_eq!(out.trim(), "3");
+    }
+
+    #[test]
+    fn test_for_with_index() {
+        let (_, out) = run_with_output(r#"for i, v in ["a", "b", "c"] { echo "$i:$v" }"#);
+        assert_eq!(out.trim(), "0:a\n1:b\n2:c");
+    }
+
+    #[test]
+    fn test_for_index_sum() {
+        let (_, out) = run_with_output(r#"total = 0 ; for i, v in [10, 20, 30] { total += $i } ; echo (to_str $total)"#);
+        assert_eq!(out.trim(), "3");
     }
 }

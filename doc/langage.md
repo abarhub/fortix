@@ -13,6 +13,32 @@
 
 La promotion de type est automatique : un calcul mixte entier/décimal produit un décimal.
 
+### Chaînes multilignes
+
+Les triple-quotes permettent d'écrire des chaînes sur plusieurs lignes :
+
+```sh
+texte = """
+ligne 1
+ligne 2
+ligne 3
+"""
+```
+
+`"""..."""` supporte l'interpolation (`$var`), `'''...'''` est littéral (pas d'interpolation). Le premier saut de ligne après l'ouverture est ignoré.
+
+```sh
+name = "Alice"
+msg = """
+bonjour $name
+bienvenue
+"""
+
+raw = '''
+pas d'interpolation $ici
+'''
+```
+
 ## Variables
 
 ```sh
@@ -39,6 +65,22 @@ x %= 4    # x = 2
 ```
 
 Fonctionne aussi en boucle : `for i in (1..5) { sum += $i }`
+
+### Destructuring
+
+L'assignation par destructuring permet d'extraire plusieurs valeurs d'un coup :
+
+```sh
+# Depuis un tableau
+[a, b, c] = [10, 20, 30]
+echo $b                    # 20
+
+# Depuis une map
+{name, age} = {name: "Alice", age: 30}
+echo "$name a $age ans"    # Alice a 30 ans
+```
+
+Si le tableau a plus d'éléments que de variables, les éléments en trop sont ignorés. Les clés absentes d'une map donnent une chaîne vide.
 
 ## Tableaux
 
@@ -169,6 +211,20 @@ for c in "hello" {
 
 for k in {a: 1, b: 2} {
     echo $k           # a, b (clés)
+}
+```
+
+#### For avec index
+
+La syntaxe `for i, v in ...` donne accès à l'index (base 0) et à la valeur :
+
+```sh
+for i, v in ["a", "b", "c"] {
+    echo "$i: $v"       # 0: a, 1: b, 2: c
+}
+
+for idx, ch in "hello" {
+    echo "$idx=$ch"     # 0=h, 1=e, ...
 }
 ```
 
@@ -909,7 +965,7 @@ x = 1 ; y = 2 ; echo ($x + $y)
 ## Résumé de la syntaxe
 
 ```
-instruction  = assignation | pipeline | if | for | while | fn | match | return
+instruction  = assignation | destruct | pipeline | if | for | while | fn | match | return
 assignation  = IDENT '=' expr | IDENT ('+' | '-' | '*' | '/' | '%') '=' expr
 pipeline     = étape ('|' étape)* redirection?
 redirection  = '->' CIBLE | '->>' CIBLE
@@ -934,7 +990,8 @@ pattern      = expr | '_'
 commentaire  = '#' .*
 if           = 'if' condition bloc ('else' (if | bloc))?
 condition    = expr                        # sans parenthèses obligatoires
-for          = 'for' IDENT 'in' valeur bloc
+for          = 'for' IDENT (',' IDENT)? 'in' valeur bloc
+destruct     = ('[' IDENT (',' IDENT)* ']' | '{' IDENT (',' IDENT)* '}') '=' expr
 while        = 'while' condition bloc
 bloc         = '{' instruction* '}'
 NOM          = IDENT | IDENT ':' IDENT    # namespaced
