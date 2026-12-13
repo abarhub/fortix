@@ -1,0 +1,25 @@
+native fs:entries(path)
+
+fn ls(a = "" b = "" c = "") {
+    path = "."
+    long = false
+    for flag in [$a, $b, $c] {
+        if ($flag == "-l" or $flag == "--long") {
+            long = true
+        } else if ($flag != "") {
+            path = $flag
+        }
+    }
+    items = (fs:entries $path)
+    for item in $items {
+        name = $item["name"]
+        date = $item["modified"]
+        if $long {
+            kind = $item["type"]
+            sz = (to_str $item["size"])
+            echo "$kind $sz  $date  $name"
+        } else {
+            echo "$date  $name"
+        }
+    }
+}

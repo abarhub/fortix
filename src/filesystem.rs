@@ -4,7 +4,7 @@ use chacha20poly1305::{ChaCha20Poly1305, Key, Nonce};
 use crate::consts::*;
 use crate::crypto::{derive_key, rand_bytes};
 use crate::inode::Inode;
-use crate::utils::{format_ts, now};
+use crate::utils::now;
 
 pub struct Filesystem {
     disk: Vec<u8>,
@@ -322,32 +322,6 @@ impl Filesystem {
         entries
     }
 
-    pub fn list_str(&self, cwd: &str) -> String {
-        let entries = self.list_entries(cwd);
-        let mut output = String::new();
-        for (name, modified, _) in &entries {
-            match modified {
-                Some(ts) => output.push_str(&format!("{}  {}\n", format_ts(*ts), name)),
-                None => output.push_str(&format!("{:>16}  {}\n", "", name)),
-            }
-        }
-        output
-    }
-
-    pub fn list_long(&self, cwd: &str) -> String {
-        let entries = self.list_entries(cwd);
-        let mut output = String::new();
-        for (name, modified, size) in &entries {
-            let sz = size.unwrap_or(0);
-            let is_dir = name.ends_with('/');
-            let kind = if is_dir { "d" } else { "-" };
-            match modified {
-                Some(ts) => output.push_str(&format!("{} {:>8}  {}  {}\n", kind, sz, format_ts(*ts), name)),
-                None => output.push_str(&format!("{} {:>8}  {:>16}  {}\n", kind, sz, "", name)),
-            }
-        }
-        output
-    }
 
 
     // ---- Persistence ----

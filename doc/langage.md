@@ -393,7 +393,7 @@ echo "ajout" ->> /fichier.txt
 | `echo args...` | Affiche les arguments séparés par des espaces |
 | `cat fichier` | Affiche le contenu d'un fichier |
 | `cat` (sans arg) | Passe l'entrée du pipe |
-| `ls [chemin]` | Liste les fichiers du répertoire (courant par défaut) |
+| `ls [chemin]` | Liste les fichiers *(stdlib, implémentée en script)* |
 | `ls -l [chemin]` | Format long : type, taille, date, nom |
 | `cd chemin` | Change le répertoire courant |
 | `pwd` | Affiche le répertoire courant |
@@ -424,7 +424,7 @@ process "hello" --upper    # HELLO
 
 ## Namespaces
 
-Les fonctions intégrées sont organisées en namespaces : `str:`, `math:`, `map:`. Le préfixe est optionnel tant qu'il n'y a pas de conflit avec une fonction utilisateur.
+Les fonctions intégrées sont organisées en namespaces : `str:`, `math:`, `map:`, `list:`, `fs:`. Le préfixe est optionnel tant qu'il n'y a pas de conflit avec une fonction utilisateur.
 
 ```sh
 upper "hello"           # ok, pas de conflit
@@ -440,6 +440,7 @@ Namespaces disponibles :
 - `math:` — fonctions mathématiques (floor, ceil, round, sqrt, min, max, sort, etc.)
 - `map:` — opérations sur les maps (keys, values, has_key)
 - `list:` — opérations sur les listes (head, tail, wc, first, last, sum, flatten, zip)
+- `fs:` — opérations filesystem (entries, ls)
 
 Fonctions sans namespace : `len`, `typeof`, `to_int`, `to_float`, `to_str`, `push`, `pop`, `set`, `remove`.
 
@@ -829,6 +830,7 @@ Fichiers sources :
 - `src/stdlib/str.psh` : `starts_with`, `ends_with` + déclarations natives (trim, upper, lower, contains, replace, substr, split, join)
 - `src/stdlib/map.psh` : déclarations natives (keys, values, has_key)
 - `src/stdlib/list.psh` : `head`, `tail`, `wc`, `first`, `last`, `sum`, `flatten`, `zip` (entièrement scriptées)
+- `src/stdlib/fs.psh` : `ls` (scriptée) + déclaration native (fs:entries)
 
 ### Déclarations `native`
 

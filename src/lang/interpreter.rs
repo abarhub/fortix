@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 
 use crate::filesystem::Filesystem;
-use crate::utils::normalize;
+use crate::utils::{normalize, format_ts};
 
 use super::ast::*;
 use super::value::Value;
@@ -79,6 +79,7 @@ const STDLIB_MATH: &str = include_str!("../stdlib/math.psh");
 const STDLIB_STR: &str = include_str!("../stdlib/str.psh");
 const STDLIB_MAP: &str = include_str!("../stdlib/map.psh");
 const STDLIB_LIST: &str = include_str!("../stdlib/list.psh");
+const STDLIB_FS: &str = include_str!("../stdlib/fs.psh");
 
 impl Interpreter {
     pub fn new() -> Self {
@@ -102,6 +103,7 @@ impl Interpreter {
         self.load_stdlib_module("str", STDLIB_STR);
         self.load_stdlib_module("map", STDLIB_MAP);
         self.load_stdlib_module("list", STDLIB_LIST);
+        self.load_stdlib_module("fs", STDLIB_FS);
     }
 
     fn load_stdlib_module(&mut self, namespace: &str, source: &str) {
@@ -497,7 +499,14 @@ impl Interpreter {
             }
         }
 
-        if let Some(result) = Self::call_builtin(&cmd.name, fn_args) {
+        if let Some(result) = Self::call_builtin(&cmd.name, fn_args.clone()) {
+            return Some(match result {
+                Ok(val) => val,
+                Err(e) => { eprintln!("erreur: {}", e); Value::Stream(vec![]) }
+            });
+        }
+
+        if let Some(result) = self.call_fs_builtin(&cmd.name, fn_args, fs, cwd) {
             return Some(match result {
                 Ok(val) => val,
                 Err(e) => { eprintln!("erreur: {}", e); Value::Stream(vec![]) }
@@ -677,6 +686,13 @@ impl Interpreter {
             };
         }
 
+        if let Some(result) = self.call_fs_builtin(&cmd.name, arg_values.clone(), fs, cwd) {
+            return match result {
+                Ok(val) => format!("{}\n", val),
+                Err(e) => { eprintln!("erreur: {}", e); String::new() }
+            };
+        }
+
         // namespaced functions (stdlib or user-defined with namespace)
         if self.functions.contains_key(&cmd.name) {
             let (output, ret) = self.call_fn(&cmd.name, arg_values, fs, cwd, disk_path, password);
@@ -715,19 +731,6 @@ impl Interpreter {
                     let path = normalize(cwd, &args[0]);
                     fs.cat_str(&path)
                 }
-            }
-            "ls" => {
-                let mut long = false;
-                let mut target = cwd.clone();
-                for a in &args {
-                    if a == "-l" || a == "--long" {
-                        long = true;
-                    } else if !a.starts_with('-') {
-                        target = normalize(cwd, a);
-                        if !target.ends_with('/') { target.push('/'); }
-                    }
-                }
-                if long { fs.list_long(&target) } else { fs.list_str(&target) }
             }
             "cd" => {
                 if let Some(target) = args.first() {
@@ -1009,6 +1012,9 @@ impl Interpreter {
                 if let Some(result) = Self::call_builtin(name, arg_values.clone()) {
                     return result;
                 }
+                if let Some(result) = self.call_fs_builtin(name, arg_values.clone(), fs, cwd) {
+                    return result;
+                }
                 // namespaced functions (stdlib)
                 if self.functions.contains_key(name) {
                     let (output, ret) = self.call_fn(name, arg_values, fs, cwd, disk_path, password);
@@ -1093,6 +1099,42 @@ impl Interpreter {
             (Some(ns), short)
         } else {
             (None, name)
+        }
+    }
+
+    fn call_fs_builtin(
+        &self,
+        name: &str,
+        args: Vec<Value>,
+        fs: &Filesystem,
+        cwd: &str,
+    ) -> Option<Result<Value, String>> {
+        let short = if let Some(s) = name.strip_prefix("fs:") { s } else if !name.contains(':') { name } else { return None; };
+        match short {
+            "entries" => {
+                let path = if let Some(Value::Str(p)) = args.first() {
+                    let mut resolved = normalize(cwd, p);
+                    if !resolved.ends_with('/') { resolved.push('/'); }
+                    resolved
+                } else {
+                    cwd.to_string()
+                };
+                let raw = fs.list_entries(&path);
+                let entries: Vec<Value> = raw.into_iter().map(|(name, modified, size)| {
+                    let is_dir = name.ends_with('/');
+                    let type_str = if is_dir { "d" } else { "-" };
+                    let mod_str = modified.map(|ts| format_ts(ts)).unwrap_or_default();
+                    let sz = size.unwrap_or(0) as i64;
+                    Value::Map(vec![
+                        ("name".to_string(), Value::Str(name)),
+                        ("size".to_string(), Value::Int(sz)),
+                        ("modified".to_string(), Value::Str(mod_str)),
+                        ("type".to_string(), Value::Str(type_str.to_string())),
+                    ])
+                }).collect();
+                Some(Ok(Value::Stream(entries)))
+            }
+            _ => None,
         }
     }
 
@@ -2554,5 +2596,23 @@ mod tests {
     fn test_flags_with_equals() {
         let (_, out) = run_with_output("fn show(a) { echo $a } ; show --output=file.txt");
         assert_eq!(out.trim(), "--output=file.txt");
+    }
+
+    #[test]
+    fn test_fs_entries_expr() {
+        let (interp, _) = run_with_fs("items = (fs:entries \"/\")", |fs| {
+            fs.write_file("/a.txt", b"hello");
+            fs.write_file("/b.txt", b"world");
+        });
+        match interp.variables.get("items") {
+            Some(Value::Stream(v)) => assert_eq!(v.len(), 2),
+            other => panic!("expected stream of 2, got {:?}", other),
+        }
+    }
+
+    #[test]
+    fn test_ls_is_stdlib_function() {
+        let interp = Interpreter::new();
+        assert!(interp.functions.contains_key("fs:ls"));
     }
 }
