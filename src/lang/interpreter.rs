@@ -1404,7 +1404,29 @@ impl Interpreter {
                 }
                 let name: String = chars[start..i].iter().collect();
                 if !name.is_empty() {
-                    result.push_str(&self.get_var(&name).to_string());
+                    let mut val = self.get_var(&name);
+                    while i < chars.len() && chars[i] == '.' {
+                        let dot_pos = i;
+                        i += 1;
+                        let field_start = i;
+                        while i < chars.len() && (chars[i].is_alphanumeric() || chars[i] == '_') {
+                            i += 1;
+                        }
+                        if i == field_start {
+                            i = dot_pos;
+                            break;
+                        }
+                        let field: String = chars[field_start..i].iter().collect();
+                        val = match val {
+                            Value::Map(ref entries) => entries
+                                .iter()
+                                .find(|(k, _)| k == &field)
+                                .map(|(_, v)| v.clone())
+                                .unwrap_or(Value::Str(String::new())),
+                            _ => Value::Str(String::new()),
+                        };
+                    }
+                    result.push_str(&val.to_string());
                 } else {
                     result.push('$');
                 }
@@ -2614,5 +2636,35 @@ mod tests {
     fn test_ls_is_stdlib_function() {
         let interp = Interpreter::new();
         assert!(interp.functions.contains_key("fs:ls"));
+    }
+
+    #[test]
+    fn test_dot_access_map() {
+        let (_, out) = run_with_output(r#"m = {name: "alice", age: 30} ; echo (to_str $m.name)"#);
+        assert_eq!(out.trim(), "alice");
+    }
+
+    #[test]
+    fn test_dot_access_nested() {
+        let (_, out) = run_with_output(r#"m = {a: {b: "deep"}} ; echo (to_str $m.a.b)"#);
+        assert_eq!(out.trim(), "deep");
+    }
+
+    #[test]
+    fn test_dot_and_bracket_mixed() {
+        let (_, out) = run_with_output(r#"m = {items: [10, 20]} ; echo (to_str $m.items[1])"#);
+        assert_eq!(out.trim(), "20");
+    }
+
+    #[test]
+    fn test_dot_access_in_interp_string() {
+        let (_, out) = run_with_output(r#"m = {x: 42} ; echo "val=$m.x""#);
+        assert_eq!(out.trim(), "val=42");
+    }
+
+    #[test]
+    fn test_dot_access_nested_interp() {
+        let (_, out) = run_with_output(r#"m = {a: {b: "ok"}} ; echo "$m.a.b""#);
+        assert_eq!(out.trim(), "ok");
     }
 }

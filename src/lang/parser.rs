@@ -662,14 +662,31 @@ impl Parser {
 
     fn parse_postfix(&mut self) -> Result<Expr, String> {
         let mut expr = self.parse_primary()?;
-        while *self.peek() == Token::LBracket {
-            self.advance();
-            let index = self.parse_expr()?;
-            self.expect(&Token::RBracket)?;
-            expr = Expr::Index {
-                expr: Box::new(expr),
-                index: Box::new(index),
-            };
+        loop {
+            match self.peek() {
+                Token::LBracket => {
+                    self.advance();
+                    let index = self.parse_expr()?;
+                    self.expect(&Token::RBracket)?;
+                    expr = Expr::Index {
+                        expr: Box::new(expr),
+                        index: Box::new(index),
+                    };
+                }
+                Token::Dot => {
+                    self.advance();
+                    match self.advance() {
+                        Token::Ident(name) | Token::Word(name) => {
+                            expr = Expr::Index {
+                                expr: Box::new(expr),
+                                index: Box::new(Expr::Str(name)),
+                            };
+                        }
+                        other => return Err(format!("nom de champ attendu après '.', obtenu {:?}", other)),
+                    }
+                }
+                _ => break,
+            }
         }
         Ok(expr)
     }

@@ -57,6 +57,7 @@ pub enum Token {
     Colon,
     Pipe,
     Semi,
+    Dot,
     DotDot,
     Arrow,
     DArrow,

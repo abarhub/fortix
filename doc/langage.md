@@ -615,6 +615,26 @@ nested = [[1, 2], [3, 4]]
 ($nested[1][0])      # 3 (indexation chaînée)
 ```
 
+### Accès par point
+
+L'opérateur `.` est un raccourci pour accéder aux champs d'une map :
+
+```sh
+m = {name: "Alice", age: 30}
+echo (to_str $m.name)       # Alice (équivalent à $m["name"])
+
+# Chaînable pour les maps imbriquées
+user = {addr: {city: "Paris"}}
+echo (to_str $user.addr.city)  # Paris
+
+# Mixable avec l'indexation
+data = {items: [10, 20]}
+echo (to_str $data.items[1])   # 20
+
+# Fonctionne aussi dans l'interpolation de chaînes
+echo "Bonjour $m.name"         # Bonjour Alice
+```
+
 ## Mutation des collections
 
 ### push

@@ -221,6 +221,10 @@ impl Lexer {
                 self.advance();
                 Ok(Token::DotDot)
             }
+            '.' => {
+                self.advance();
+                Ok(Token::Dot)
+            }
             c if c.is_alphabetic() || c == '_' => self.lex_ident(),
             c => Err(format!("caractère inattendu '{}'", c)),
         }
