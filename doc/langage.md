@@ -1138,7 +1138,7 @@ Certaines fonctions sont implémentées en script pocshell et embarquées dans l
 
 Fichiers sources :
 - `src/stdlib/math.psh` : `abs` + déclarations natives (min, max, floor, ceil, round, sqrt, sort, reverse)
-- `src/stdlib/str.psh` : `starts_with`, `ends_with` + déclarations natives (trim, upper, lower, contains, replace, substr, split, join)
+- `src/stdlib/str.psh` : `starts_with`, `ends_with` + déclarations natives (trim, trim_start, trim_end, upper, lower, contains, replace, substr, split, join, index_of, repeat, pad_left, pad_right, chars, regex_match, regex_find, regex_find_all, regex_replace, regex_split, regex_captures)
 - `src/stdlib/map.psh` : déclarations natives (keys, values, has_key)
 - `src/stdlib/list.psh` : `head`, `tail`, `wc`, `first`, `last`, `sum`, `flatten`, `zip` (entièrement scriptées)
 - `src/stdlib/fs.psh` : `ls` (scriptée) + déclaration native (fs:entries)
@@ -1256,4 +1256,127 @@ $items | sort_by ($it.name) | each { echo ($it.name) }
 # → alice
 # → bob
 # → charlie
+```
+
+## Fonctions string complètes
+
+### `index_of`
+
+Retourne la position de la première occurrence d'une sous-chaîne, ou -1 si absente :
+
+```sh
+echo (index_of "hello world" "world")  # → 6
+echo (index_of "hello" "xyz")          # → -1
+```
+
+### `repeat`
+
+Répète une chaîne n fois :
+
+```sh
+echo (repeat "ab" 3)   # → ababab
+echo (repeat "-" 20)   # → --------------------
+```
+
+### `pad_left` / `pad_right`
+
+Complète une chaîne à gauche ou à droite jusqu'à la largeur donnée :
+
+```sh
+echo (pad_left "42" 5 "0")    # → 00042
+echo (pad_right "hi" 5 ".")   # → hi...
+echo (pad_left "abc" 8)       # → "     abc" (espace par défaut)
+```
+
+### `chars`
+
+Éclate une chaîne en un tableau de caractères :
+
+```sh
+(chars "abc") | each { echo $it }
+# → a
+# → b
+# → c
+```
+
+### `trim_start` / `trim_end`
+
+Supprime les espaces en début ou fin de chaîne :
+
+```sh
+echo (trim_start "  hello  ")   # → "hello  "
+echo (trim_end "  hello  ")     # → "  hello"
+echo (trim "  hello  ")         # → "hello"
+```
+
+## Expressions régulières (regex)
+
+Les fonctions regex utilisent la syntaxe des regex Rust (similaire à PCRE, sans lookaround). Accessibles aussi via le namespace `str:`.
+
+### `regex_match`
+
+Teste si la chaîne contient une correspondance :
+
+```sh
+echo (regex_match "hello123" "\d+")   # → true
+echo (regex_match "hello" "\d+")      # → false
+```
+
+### `regex_find`
+
+Retourne la première correspondance, ou `null` si aucune :
+
+```sh
+echo (regex_find "prix: 42€" "\d+")            # → 42
+echo ((regex_find "hello" "\d+") ?? "rien")     # → rien
+```
+
+### `regex_find_all`
+
+Retourne toutes les correspondances sous forme de tableau :
+
+```sh
+(regex_find_all "a1 b2 c3" "\d+") | each { echo $it }
+# → 1
+# → 2
+# → 3
+```
+
+### `regex_replace`
+
+Remplace toutes les correspondances :
+
+```sh
+echo (regex_replace "hello 123 world 456" "\d+" "X")
+# → hello X world X
+```
+
+Les références de capture (`$1`, `$2`) sont supportées dans le remplacement :
+
+```sh
+echo (regex_replace "John Smith" "(\w+) (\w+)" "$2 $1")
+# → Smith John
+```
+
+### `regex_split`
+
+Découpe une chaîne selon un pattern regex :
+
+```sh
+(regex_split "un,,deux,,,trois" ",+") | each { echo $it }
+# → un
+# → deux
+# → trois
+```
+
+### `regex_captures`
+
+Retourne les groupes de capture sous forme de tableau (index 0 = correspondance complète) :
+
+```sh
+caps = (regex_captures "2024-01-15" "(\d{4})-(\d{2})-(\d{2})")
+echo ($caps[0])   # → 2024-01-15
+echo ($caps[1])   # → 2024
+echo ($caps[2])   # → 01
+echo ($caps[3])   # → 15
 ```

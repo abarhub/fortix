@@ -1768,6 +1768,149 @@ impl Interpreter {
                 let suffix = it.next().unwrap_or(Value::Str(String::new())).to_string();
                 Some(Ok(Value::Bool(s.ends_with(&suffix))))
             }
+            "index_of" if ns_match!("str") => {
+                let mut it = args.into_iter();
+                let s = it.next().unwrap_or(Value::Str(String::new())).to_string();
+                let needle = it.next().unwrap_or(Value::Str(String::new())).to_string();
+                Some(Ok(match s.find(&needle) {
+                    Some(pos) => Value::Int(pos as i64),
+                    None => Value::Int(-1),
+                }))
+            }
+            "repeat" if ns_match!("str") => {
+                let mut it = args.into_iter();
+                let s = it.next().unwrap_or(Value::Str(String::new())).to_string();
+                let n = it.next().unwrap_or(Value::Int(1));
+                match n {
+                    Value::Int(n) => Some(Ok(Value::Str(s.repeat(n.max(0) as usize)))),
+                    _ => Some(Err("repeat: le deuxième argument doit être un entier".to_string())),
+                }
+            }
+            "pad_left" if ns_match!("str") => {
+                let mut it = args.into_iter();
+                let s = it.next().unwrap_or(Value::Str(String::new())).to_string();
+                let width = match it.next().unwrap_or(Value::Int(0)) {
+                    Value::Int(n) => n.max(0) as usize,
+                    _ => 0,
+                };
+                let pad_char = it.next().unwrap_or(Value::Str(" ".to_string())).to_string();
+                let pad = pad_char.chars().next().unwrap_or(' ');
+                let cur_len = s.chars().count();
+                Some(Ok(if cur_len >= width {
+                    Value::Str(s)
+                } else {
+                    Value::Str(format!("{}{}", std::iter::repeat(pad).take(width - cur_len).collect::<String>(), s))
+                }))
+            }
+            "pad_right" if ns_match!("str") => {
+                let mut it = args.into_iter();
+                let s = it.next().unwrap_or(Value::Str(String::new())).to_string();
+                let width = match it.next().unwrap_or(Value::Int(0)) {
+                    Value::Int(n) => n.max(0) as usize,
+                    _ => 0,
+                };
+                let pad_char = it.next().unwrap_or(Value::Str(" ".to_string())).to_string();
+                let pad = pad_char.chars().next().unwrap_or(' ');
+                let cur_len = s.chars().count();
+                Some(Ok(if cur_len >= width {
+                    Value::Str(s)
+                } else {
+                    Value::Str(format!("{}{}", s, std::iter::repeat(pad).take(width - cur_len).collect::<String>()))
+                }))
+            }
+            "chars" if ns_match!("str") => {
+                let s = args.into_iter().next().unwrap_or(Value::Str(String::new())).to_string();
+                let chars: Vec<Value> = s.chars().map(|c| Value::Str(c.to_string())).collect();
+                Some(Ok(Value::Stream(chars)))
+            }
+            "trim_start" if ns_match!("str") => {
+                let s = args.into_iter().next().unwrap_or(Value::Str(String::new())).to_string();
+                Some(Ok(Value::Str(s.trim_start().to_string())))
+            }
+            "trim_end" if ns_match!("str") => {
+                let s = args.into_iter().next().unwrap_or(Value::Str(String::new())).to_string();
+                Some(Ok(Value::Str(s.trim_end().to_string())))
+            }
+            // --- regex ---
+            "regex_match" if ns_match!("str") => {
+                let mut it = args.into_iter();
+                let s = it.next().unwrap_or(Value::Str(String::new())).to_string();
+                let pattern = it.next().unwrap_or(Value::Str(String::new())).to_string();
+                Some(match regex::Regex::new(&pattern) {
+                    Ok(re) => Ok(Value::Bool(re.is_match(&s))),
+                    Err(e) => Err(format!("regex_match: pattern invalide: {}", e)),
+                })
+            }
+            "regex_find" if ns_match!("str") => {
+                let mut it = args.into_iter();
+                let s = it.next().unwrap_or(Value::Str(String::new())).to_string();
+                let pattern = it.next().unwrap_or(Value::Str(String::new())).to_string();
+                Some(match regex::Regex::new(&pattern) {
+                    Ok(re) => match re.find(&s) {
+                        Some(m) => Ok(Value::Str(m.as_str().to_string())),
+                        None => Ok(Value::Null),
+                    },
+                    Err(e) => Err(format!("regex_find: pattern invalide: {}", e)),
+                })
+            }
+            "regex_find_all" if ns_match!("str") => {
+                let mut it = args.into_iter();
+                let s = it.next().unwrap_or(Value::Str(String::new())).to_string();
+                let pattern = it.next().unwrap_or(Value::Str(String::new())).to_string();
+                Some(match regex::Regex::new(&pattern) {
+                    Ok(re) => {
+                        let matches: Vec<Value> = re.find_iter(&s)
+                            .map(|m| Value::Str(m.as_str().to_string()))
+                            .collect();
+                        Ok(Value::Stream(matches))
+                    }
+                    Err(e) => Err(format!("regex_find_all: pattern invalide: {}", e)),
+                })
+            }
+            "regex_replace" if ns_match!("str") => {
+                let mut it = args.into_iter();
+                let s = it.next().unwrap_or(Value::Str(String::new())).to_string();
+                let pattern = it.next().unwrap_or(Value::Str(String::new())).to_string();
+                let replacement = it.next().unwrap_or(Value::Str(String::new())).to_string();
+                Some(match regex::Regex::new(&pattern) {
+                    Ok(re) => Ok(Value::Str(re.replace_all(&s, replacement.as_str()).to_string())),
+                    Err(e) => Err(format!("regex_replace: pattern invalide: {}", e)),
+                })
+            }
+            "regex_split" if ns_match!("str") => {
+                let mut it = args.into_iter();
+                let s = it.next().unwrap_or(Value::Str(String::new())).to_string();
+                let pattern = it.next().unwrap_or(Value::Str(String::new())).to_string();
+                Some(match regex::Regex::new(&pattern) {
+                    Ok(re) => {
+                        let parts: Vec<Value> = re.split(&s)
+                            .map(|p| Value::Str(p.to_string()))
+                            .collect();
+                        Ok(Value::Stream(parts))
+                    }
+                    Err(e) => Err(format!("regex_split: pattern invalide: {}", e)),
+                })
+            }
+            "regex_captures" if ns_match!("str") => {
+                let mut it = args.into_iter();
+                let s = it.next().unwrap_or(Value::Str(String::new())).to_string();
+                let pattern = it.next().unwrap_or(Value::Str(String::new())).to_string();
+                Some(match regex::Regex::new(&pattern) {
+                    Ok(re) => match re.captures(&s) {
+                        Some(caps) => {
+                            let groups: Vec<Value> = caps.iter()
+                                .map(|m| match m {
+                                    Some(m) => Value::Str(m.as_str().to_string()),
+                                    None => Value::Null,
+                                })
+                                .collect();
+                            Ok(Value::Stream(groups))
+                        }
+                        None => Ok(Value::Null),
+                    },
+                    Err(e) => Err(format!("regex_captures: pattern invalide: {}", e)),
+                })
+            }
             _ => None,
         }
     }
@@ -3503,5 +3646,105 @@ for a in $args {
     fn test_sort_by_string() {
         let (_, out) = run_with_output(r#"items = [{name: "charlie"}, {name: "alice"}, {name: "bob"}] ; $items | sort_by ($it.name) | each { echo ($it.name) }"#);
         assert_eq!(out.trim(), "alice\nbob\ncharlie");
+    }
+
+    // --- string functions supplémentaires ---
+
+    #[test]
+    fn test_index_of_found() {
+        let (_, out) = run_with_output(r#"echo (index_of "hello world" "world")"#);
+        assert_eq!(out.trim(), "6");
+    }
+
+    #[test]
+    fn test_index_of_not_found() {
+        let (_, out) = run_with_output(r#"echo (index_of "hello" "xyz")"#);
+        assert_eq!(out.trim(), "-1");
+    }
+
+    #[test]
+    fn test_repeat_string() {
+        let (_, out) = run_with_output(r#"echo (repeat "ab" 3)"#);
+        assert_eq!(out.trim(), "ababab");
+    }
+
+    #[test]
+    fn test_pad_left() {
+        let (_, out) = run_with_output(r#"echo (pad_left "42" 5 "0")"#);
+        assert_eq!(out.trim(), "00042");
+    }
+
+    #[test]
+    fn test_pad_right() {
+        let (_, out) = run_with_output(r#"echo (pad_right "hi" 5 ".")"#);
+        assert_eq!(out.trim(), "hi...");
+    }
+
+    #[test]
+    fn test_chars() {
+        let (_, out) = run_with_output(r#"(chars "abc") | each { echo $it }"#);
+        assert_eq!(out.trim(), "a\nb\nc");
+    }
+
+    #[test]
+    fn test_trim_start() {
+        let (_, out) = run_with_output(r#"echo (trim_start "  hello  ")"#);
+        assert_eq!(out.trim(), "hello");
+    }
+
+    #[test]
+    fn test_trim_end() {
+        let (_, out) = run_with_output(r#"echo (trim_end "  hello  ")"#);
+        assert_eq!(out.trim(), "hello");
+    }
+
+    // --- regex ---
+
+    #[test]
+    fn test_regex_match_true() {
+        let (_, out) = run_with_output(r#"echo (regex_match "hello123" "\d+")"#);
+        assert_eq!(out.trim(), "true");
+    }
+
+    #[test]
+    fn test_regex_match_false() {
+        let (_, out) = run_with_output(r#"echo (regex_match "hello" "\d+")"#);
+        assert_eq!(out.trim(), "false");
+    }
+
+    #[test]
+    fn test_regex_find() {
+        let (_, out) = run_with_output(r#"echo (regex_find "prix: 42€" "\d+")"#);
+        assert_eq!(out.trim(), "42");
+    }
+
+    #[test]
+    fn test_regex_find_none() {
+        let (_, out) = run_with_output(r#"echo ((regex_find "hello" "\d+") ?? "rien")"#);
+        assert_eq!(out.trim(), "rien");
+    }
+
+    #[test]
+    fn test_regex_find_all() {
+        let (_, out) = run_with_output(r#"(regex_find_all "a1 b2 c3" "\d+") | each { echo $it }"#);
+        assert_eq!(out.trim(), "1\n2\n3");
+    }
+
+    #[test]
+    fn test_regex_replace() {
+        let (_, out) = run_with_output(r#"echo (regex_replace "hello 123 world 456" "\d+" "X")"#);
+        assert_eq!(out.trim(), "hello X world X");
+    }
+
+    #[test]
+    fn test_regex_split() {
+        let (_, out) = run_with_output(r#"(regex_split "un,,deux,,,trois" ",+") | each { echo $it }"#);
+        assert_eq!(out.trim(), "un\ndeux\ntrois");
+    }
+
+    #[test]
+    fn test_regex_captures() {
+        let (_, out) = run_with_output(r#"caps = (regex_captures "2024-01-15" "(\d{4})-(\d{2})-(\d{2})") ; echo ($caps[1]) ; echo ($caps[2]) ; echo ($caps[3])"#);
+        assert_eq!(out.trim(), "2024\n01\n15");
     }
 }
