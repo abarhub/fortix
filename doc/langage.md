@@ -551,6 +551,58 @@ source $p                   # le chemin peut être une variable
 
 Le chemin est résolu par rapport au répertoire courant (`cwd`).
 
+## Scripts exécutables
+
+Quand une commande est inconnue (ni builtin, ni fonction utilisateur, ni stdlib), le shell cherche un fichier `<commande>.psh` dans :
+1. Le répertoire courant (`cwd`)
+2. `/bin/`
+
+Si le script est trouvé, il est chargé et exécuté. Deux modes de fonctionnement :
+
+### Script avec fonction nommée
+
+Si le script définit une fonction du même nom que la commande, elle est appelée avec les arguments :
+
+```sh
+# /bin/greet.psh
+fn greet(name) {
+    echo "hello $name"
+}
+```
+
+```sh
+greet "Alice"           # → hello Alice
+r = (greet "Bob")       # fonctionne aussi en expression
+```
+
+### Script avec `$args`
+
+Les arguments sont toujours accessibles via la variable `$args` (un tableau). Le code top-level s'exécute directement :
+
+```sh
+# /bin/find.psh
+path = (first $args)
+for i, a in $args {
+    if ($a == "--name") {
+        pattern = $args[($i + 1)]
+    }
+}
+echo "recherche de $pattern dans $path"
+```
+
+```sh
+find . --name "toto.txt"    # → recherche de toto.txt dans .
+```
+
+### Priorité de résolution
+
+| Priorité | Résolution |
+|----------|-----------|
+| 1 | Fonctions utilisateur |
+| 2 | Builtins (echo, cd, cat, ...) |
+| 3 | Fonctions stdlib (via namespace) |
+| 4 | Script `<cmd>.psh` dans cwd ou `/bin/` |
+
 ## Flags et options
 
 Les flags Unix sont supportés en mode commande. Ils sont passés comme arguments texte aux commandes et aux fonctions.

@@ -897,8 +897,76 @@ impl Interpreter {
                 self.should_exit = true;
                 String::new()
             }
-            other => format!("{}: commande introuvable\n", other),
+            other => {
+                if let Some(output) = self.try_run_script(other, arg_values, fs, cwd, disk_path, password) {
+                    output
+                } else {
+                    format!("{}: commande introuvable\n", other)
+                }
+            }
         }
+    }
+
+    fn try_run_script(
+        &mut self,
+        name: &str,
+        args: Vec<Value>,
+        fs: &mut Filesystem,
+        cwd: &mut String,
+        disk_path: &str,
+        password: &str,
+    ) -> Option<String> {
+        let script_name = format!("{}.psh", name);
+        let search_dirs = vec![
+            cwd.clone(),
+            "/bin/".to_string(),
+        ];
+        let mut found_path = None;
+        for dir in &search_dirs {
+            let candidate = normalize(dir, &script_name);
+            if fs.find(&candidate).is_some() {
+                found_path = Some(candidate);
+                break;
+            }
+        }
+        let full_path = found_path?;
+        let ino = fs.find(&full_path)?;
+        let content = String::from_utf8_lossy(&fs.read_file_data(ino)).to_string();
+
+        let tokens = match Lexer::new(&content).tokenize() {
+            Ok(t) => t,
+            Err(e) => { eprintln!("erreur script {}: {}", full_path, e); return Some(String::new()); }
+        };
+        let stmts = match Parser::new(tokens).parse_program() {
+            Ok(s) => s,
+            Err(e) => { eprintln!("erreur script {}: {}", full_path, e); return Some(String::new()); }
+        };
+
+        let args_val = Value::Stream(args.clone());
+        let saved_args = self.variables.get("args").cloned();
+        self.variables.insert("args".to_string(), args_val);
+
+        self.exec_block(&stmts, fs, cwd, disk_path, password);
+
+        let output = if self.functions.contains_key(name) {
+            let (out, ret) = self.call_fn(name, args, fs, cwd, disk_path, password);
+            if !out.is_empty() {
+                out
+            } else if let Some(val) = ret {
+                format!("{}\n", val)
+            } else {
+                String::new()
+            }
+        } else {
+            String::new()
+        };
+
+        match saved_args {
+            Some(v) => { self.variables.insert("args".to_string(), v); }
+            None => { self.variables.remove("args"); }
+        }
+
+        Some(output)
     }
 
     // --- argument resolution ---
@@ -1189,6 +1257,15 @@ impl Interpreter {
                             None => Ok(Value::Str(String::new())),
                         };
                     }
+                }
+                // script fallback: look for <name>.psh
+                if let Some(output) = self.try_run_script(name, arg_values, fs, cwd, disk_path, password) {
+                    if self.return_value.is_some() {
+                        let val = self.return_value.take().unwrap();
+                        self.returning = false;
+                        return Ok(val);
+                    }
+                    return Ok(Value::Str(output.trim_end_matches('\n').to_string()));
                 }
                 Err(format!("{}: fonction introuvable", name))
             }
@@ -3001,6 +3078,55 @@ mod tests {
     #[test]
     fn test_for_index_sum() {
         let (_, out) = run_with_output(r#"total = 0 ; for i, v in [10, 20, 30] { total += $i } ; echo (to_str $total)"#);
+        assert_eq!(out.trim(), "3");
+    }
+
+    fn run_with_script(script_path: &str, script_content: &str, code: &str) -> String {
+        let mut interp = Interpreter::new();
+        let mut fs = Filesystem::create();
+        let mut cwd = String::from("/");
+        fs.write_file(script_path, script_content.as_bytes());
+        let tokens = Lexer::new(code).tokenize().unwrap();
+        let stmts = Parser::new(tokens).parse_program().unwrap();
+        interp.exec_block_capture(&stmts, &mut fs, &mut cwd, "", "")
+    }
+
+    #[test]
+    fn test_script_as_command() {
+        let script = r#"fn greet(name) { echo "hello $name" }"#;
+        let out = run_with_script("/bin/greet.psh", script, r#"greet "world""#);
+        assert_eq!(out.trim(), "hello world");
+    }
+
+    #[test]
+    fn test_script_with_args() {
+        let script = r#"
+for a in $args {
+    echo "arg: $a"
+}
+"#;
+        let out = run_with_script("/bin/show.psh", script, r#"show "x" "y" "z""#);
+        assert_eq!(out.trim(), "arg: x\narg: y\narg: z");
+    }
+
+    #[test]
+    fn test_script_in_cwd() {
+        let script = r#"fn hello() { echo "bonjour" }"#;
+        let out = run_with_script("/hello.psh", script, "hello");
+        assert_eq!(out.trim(), "bonjour");
+    }
+
+    #[test]
+    fn test_script_expr_call() {
+        let script = r#"fn add(a b) { return ($a + $b) }"#;
+        let out = run_with_script("/bin/add.psh", script, r#"echo (to_str (add 3 4))"#);
+        assert_eq!(out.trim(), "7");
+    }
+
+    #[test]
+    fn test_script_args_variable() {
+        let script = r#"echo (to_str (len $args))"#;
+        let out = run_with_script("/bin/count_args.psh", script, r#"count_args "a" "b" "c""#);
         assert_eq!(out.trim(), "3");
     }
 }
