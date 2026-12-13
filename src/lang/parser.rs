@@ -65,6 +65,11 @@ impl Parser {
             Token::Return => self.parse_return(),
             Token::Break => { self.advance(); Ok(Stmt::Break) }
             Token::Continue => { self.advance(); Ok(Stmt::Continue) }
+            Token::Source => {
+                self.advance();
+                let path = self.parse_value()?;
+                Ok(Stmt::Source(path))
+            }
             _ => {
                 if self.is_compound_assign() {
                     self.parse_compound_assign()
@@ -136,8 +141,19 @@ impl Parser {
             Token::LParen => {
                 self.advance();
                 let expr = self.parse_expr()?;
-                self.expect(&Token::RParen)?;
-                Ok(expr)
+                if *self.peek() == Token::Pipe {
+                    let first = PipeStep::Expr(expr);
+                    let mut steps = vec![first];
+                    while *self.peek() == Token::Pipe {
+                        self.advance();
+                        steps.push(self.parse_pipe_step(false)?);
+                    }
+                    self.expect(&Token::RParen)?;
+                    Ok(Expr::PipeExpr(Pipeline { steps, redirect: None }))
+                } else {
+                    self.expect(&Token::RParen)?;
+                    Ok(expr)
+                }
             }
             Token::Int(n) => {
                 self.advance();
@@ -429,7 +445,7 @@ impl Parser {
 
     fn parse_command(&mut self) -> Result<Command, String> {
         let name = match self.peek().clone() {
-            Token::Word(w) => {
+            Token::Word(w) | Token::Ident(w) => {
                 self.advance();
                 w
             }
@@ -439,7 +455,7 @@ impl Parser {
         let mut args = Vec::new();
         loop {
             match self.peek().clone() {
-                Token::Word(w) => {
+                Token::Word(w) | Token::Ident(w) => {
                     self.advance();
                     args.push(Arg::Word(w));
                 }
@@ -736,8 +752,19 @@ impl Parser {
             Token::LParen => {
                 self.advance();
                 let expr = self.parse_expr()?;
-                self.expect(&Token::RParen)?;
-                Ok(expr)
+                if *self.peek() == Token::Pipe {
+                    let first = PipeStep::Expr(expr);
+                    let mut steps = vec![first];
+                    while *self.peek() == Token::Pipe {
+                        self.advance();
+                        steps.push(self.parse_pipe_step(false)?);
+                    }
+                    self.expect(&Token::RParen)?;
+                    Ok(Expr::PipeExpr(Pipeline { steps, redirect: None }))
+                } else {
+                    self.expect(&Token::RParen)?;
+                    Ok(expr)
+                }
             }
             Token::LBracket => {
                 self.advance();

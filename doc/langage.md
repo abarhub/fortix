@@ -377,6 +377,18 @@ $data | sort | reverse                     # tri décroissant
 
 Les builtins `sort`, `reverse`, `len` et les fonctions utilisateur fonctionnent aussi dans les pipelines.
 
+### Pipeline dans les expressions
+
+Un pipeline peut être utilisé comme une expression en l'entourant de parenthèses. Le résultat est la valeur produite par le dernier step :
+
+```sh
+r = ([3, 1, 2] | sort | first)         # r = 1
+total = ([10, 20, 30] | sum)            # total = 60
+top3 = ((1..100) | where ($it % 7 == 0) | head 3)  # [7, 14, 21]
+
+echo (to_str ([5, 3, 1] | sort | sum))  # 9 — utilisable dans un appel
+```
+
 ### Redirection
 
 ```sh
@@ -399,6 +411,21 @@ echo "ajout" ->> /fichier.txt
 | `pwd` | Affiche le répertoire courant |
 | `rm fichier` | Supprime un fichier |
 | `exit` | Quitte le shell |
+| `source chemin` | Charge et exécute un fichier `.psh` |
+
+## Source (import de fichiers)
+
+Le mot-clé `source` charge et exécute un fichier `.psh`. Les fonctions et variables définies dans le fichier sont disponibles dans le scope courant :
+
+```sh
+source "/lib/utils.psh"
+greet "Alice"               # appelle une fonction définie dans utils.psh
+
+p = "/lib/config.psh"
+source $p                   # le chemin peut être une variable
+```
+
+Le chemin est résolu par rapport au répertoire courant (`cwd`).
 
 ## Flags et options
 

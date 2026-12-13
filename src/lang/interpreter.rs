@@ -4,18 +4,22 @@ use crate::filesystem::Filesystem;
 use crate::utils::{normalize, format_ts};
 
 use super::ast::*;
+use super::lexer::Lexer;
+use super::parser::Parser;
 use super::value::Value;
 
 enum PipeData {
     None,
     Text(String),
     Stream(Vec<Value>),
+    Single(Value),
 }
 
 impl PipeData {
     fn to_stream(&self) -> Vec<Value> {
         match self {
             PipeData::Stream(v) => v.clone(),
+            PipeData::Single(v) => vec![v.clone()],
             PipeData::Text(s) => s
                 .split('\n')
                 .filter(|l| !l.is_empty())
@@ -28,6 +32,7 @@ impl PipeData {
     fn to_value(&self) -> Option<Value> {
         match self {
             PipeData::Stream(v) => Some(Value::Stream(v.clone())),
+            PipeData::Single(v) => Some(v.clone()),
             PipeData::Text(s) if !s.is_empty() => {
                 let lines: Vec<Value> = s
                     .split('\n')
@@ -52,6 +57,7 @@ impl PipeData {
                 }
                 s
             }
+            PipeData::Single(v) => format!("{}\n", v),
             PipeData::None => String::new(),
         }
     }
@@ -306,10 +312,50 @@ impl Interpreter {
                 self.returning = true;
                 String::new()
             }
+            Stmt::Source(path_expr) => {
+                let path_str = match self.eval_expr(path_expr, fs, cwd, disk_path, password) {
+                    Ok(Value::Str(s)) => s,
+                    Ok(v) => v.to_string(),
+                    Err(e) => { eprintln!("erreur source: {}", e); return String::new(); }
+                };
+                let full_path = normalize(cwd, &path_str);
+                match fs.find(&full_path) {
+                    Some(ino) => {
+                        let content = String::from_utf8_lossy(&fs.read_file_data(ino)).to_string();
+                        match Lexer::new(&content).tokenize() {
+                            Ok(tokens) => match Parser::new(tokens).parse_program() {
+                                Ok(stmts) => { self.exec_block(&stmts, fs, cwd, disk_path, password); }
+                                Err(e) => eprintln!("erreur source parse: {}", e),
+                            }
+                            Err(e) => eprintln!("erreur source lex: {}", e),
+                        }
+                    }
+                    None => eprintln!("source: fichier introuvable '{}'", full_path),
+                }
+                String::new()
+            }
         }
     }
 
     // --- pipeline execution ---
+
+    fn exec_pipeline_data(
+        &mut self,
+        pipeline: &Pipeline,
+        fs: &mut Filesystem,
+        cwd: &mut String,
+        disk_path: &str,
+        password: &str,
+    ) -> PipeData {
+        let mut data = PipeData::None;
+        for step in &pipeline.steps {
+            data = self.exec_pipe_step(step, data, fs, cwd, disk_path, password);
+            if self.should_exit {
+                break;
+            }
+        }
+        data
+    }
 
     fn exec_pipeline(
         &mut self,
@@ -319,14 +365,7 @@ impl Interpreter {
         disk_path: &str,
         password: &str,
     ) -> String {
-        let mut data = PipeData::None;
-
-        for step in &pipeline.steps {
-            data = self.exec_pipe_step(step, data, fs, cwd, disk_path, password);
-            if self.should_exit {
-                break;
-            }
-        }
+        let data = self.exec_pipeline_data(pipeline, fs, cwd, disk_path, password);
 
         let output = data.to_text();
 
@@ -376,7 +415,7 @@ impl Interpreter {
                     if let Some(result) = self.try_call_fn_pipe(cmd, pv.clone(), fs, cwd, disk_path, password) {
                         return match result {
                             Value::Stream(v) => PipeData::Stream(v),
-                            other => PipeData::Text(format!("{}\n", other)),
+                            other => PipeData::Single(other),
                         };
                     }
                 }
@@ -393,7 +432,7 @@ impl Interpreter {
             }
             PipeStep::Expr(expr) => match self.eval_expr(expr, fs, cwd, disk_path, password) {
                 Ok(Value::Stream(v)) => PipeData::Stream(v),
-                Ok(v) => PipeData::Text(format!("{}\n", v)),
+                Ok(v) => PipeData::Single(v),
                 Err(e) => {
                     eprintln!("erreur: {}", e);
                     PipeData::None
@@ -1077,6 +1116,10 @@ impl Interpreter {
             }
             Expr::Closure { params, body } => {
                 Ok(Value::Fn { params: params.clone(), body: body.clone() })
+            }
+            Expr::PipeExpr(pipeline) => {
+                let data = self.exec_pipeline_data(pipeline, fs, cwd, disk_path, password);
+                Ok(data.to_value().unwrap_or(Value::Str(String::new())))
             }
         }
     }
@@ -2666,5 +2709,62 @@ mod tests {
     fn test_dot_access_nested_interp() {
         let (_, out) = run_with_output(r#"m = {a: {b: "ok"}} ; echo "$m.a.b""#);
         assert_eq!(out.trim(), "ok");
+    }
+
+    #[test]
+    fn test_pipe_expr_assign() {
+        let (_, out) = run_with_output("r = ([3, 1, 2] | sort | first) ; echo (to_str $r)");
+        assert_eq!(out.trim(), "1");
+    }
+
+    #[test]
+    fn test_pipe_expr_head() {
+        let (_, out) = run_with_output("r = ([10, 20, 30, 40] | head 2) ; echo (to_str $r)");
+        assert_eq!(out.trim(), "[10, 20]");
+    }
+
+    #[test]
+    fn test_pipe_expr_in_call() {
+        let (_, out) = run_with_output("echo (to_str ([5, 3, 1] | sort | sum))");
+        assert_eq!(out.trim(), "9");
+    }
+
+    #[test]
+    fn test_pipe_expr_where() {
+        let (_, out) = run_with_output("r = ((1..10) | where ($it > 7)) ; echo (to_str $r)");
+        assert_eq!(out.trim(), "[8, 9, 10]");
+    }
+
+    #[test]
+    fn test_source_basic() {
+        let (_, out) = run_with_fs(
+            r#"source "/lib.psh" ; greet "world""#,
+            |fs| {
+                fs.write_file("/lib.psh", b"fn greet(name) { echo \"hello $name\" }");
+            },
+        );
+        assert_eq!(out.trim(), "hello world");
+    }
+
+    #[test]
+    fn test_source_variables() {
+        let (_, out) = run_with_fs(
+            r#"source "/config.psh" ; echo $greeting"#,
+            |fs| {
+                fs.write_file("/config.psh", b"greeting = \"bonjour\"");
+            },
+        );
+        assert_eq!(out.trim(), "bonjour");
+    }
+
+    #[test]
+    fn test_source_with_var_path() {
+        let (_, out) = run_with_fs(
+            r#"p = "/lib.psh" ; source $p ; hello"#,
+            |fs| {
+                fs.write_file("/lib.psh", b"fn hello() { echo \"hi\" }");
+            },
+        );
+        assert_eq!(out.trim(), "hi");
     }
 }

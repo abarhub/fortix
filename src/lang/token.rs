@@ -31,6 +31,7 @@ pub enum Token {
     Native,
     Break,
     Continue,
+    Source,
 
     // Operators
     Plus,

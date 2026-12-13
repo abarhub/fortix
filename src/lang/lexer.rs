@@ -300,6 +300,7 @@ impl Lexer {
             "native" => Token::Native,
             "break" => Token::Break,
             "continue" => Token::Continue,
+            "source" => Token::Source,
             _ => fallback(word.to_string()),
         }
     }

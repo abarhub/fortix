@@ -34,6 +34,7 @@ pub enum Stmt {
     },
     Break,
     Continue,
+    Source(Expr),
 }
 
 #[derive(Debug, Clone)]
@@ -108,6 +109,7 @@ pub enum Expr {
         params: Vec<Param>,
         body: Block,
     },
+    PipeExpr(Pipeline),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
