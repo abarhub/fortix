@@ -846,6 +846,7 @@ impl Parser {
             let type_name = match self.advance() {
                 Token::Str(s) => s,
                 Token::Ident(s) | Token::Word(s) => s,
+                Token::Null => "null".to_string(),
                 t => return Err(format!("nom de type attendu après 'is', obtenu {:?}", t)),
             };
             return Ok(Expr::IsCheck {
@@ -860,6 +861,20 @@ impl Parser {
                 elem: Box::new(left),
                 collection: Box::new(collection),
             });
+        }
+        if *self.peek() == Token::Not {
+            if self.tokens.get(self.pos + 1) == Some(&Token::In) {
+                self.advance(); // not
+                self.advance(); // in
+                let collection = self.parse_additive()?;
+                return Ok(Expr::UnaryOp {
+                    op: UnaryOp::Not,
+                    operand: Box::new(Expr::InCheck {
+                        elem: Box::new(left),
+                        collection: Box::new(collection),
+                    }),
+                });
+            }
         }
         let op = match self.peek() {
             Token::Eq => Some(BinOp::Eq),

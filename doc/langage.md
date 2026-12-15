@@ -1121,7 +1121,7 @@ if_expr      = 'if' '(' expr ')' '{' expr '}' 'else' '{' expr '}'
 ternaire     = expr '?' expr ':' expr
 null_coal    = expr '??' expr
 is_check     = expr 'is' TYPE_NAME
-in_check     = expr 'in' expr
+in_check     = expr 'in' expr | expr 'not' 'in' expr
 sort_by      = 'sort_by' '(' expr ')'
 interp_str   = '"' (texte | '$' IDENT ('.' IDENT)* | '${' expr '}')* '"'
 commentaire  = '#' .*
@@ -1444,3 +1444,89 @@ Le shell utilise `rustyline` pour un mode interactif confortable :
 - **Ctrl+C** : annule la saisie en cours (sans quitter)
 - **Ctrl+D** : quitte le shell
 - **Blocs multilignes** : les accolades ouvertes affichent `...` jusqu'à fermeture
+
+## JSON
+
+### `json_parse`
+
+Parse une chaîne JSON en valeur pocshell (map, tableau, int, float, bool, null) :
+
+```sh
+data = (json_parse '{"name":"alice","age":30,"tags":["dev","ops"]}')
+echo ($data.name)       # → alice
+echo ($data.age)        # → 30
+echo ($data.tags[0])    # → dev
+```
+
+### `json_stringify`
+
+Sérialise une valeur en chaîne JSON :
+
+```sh
+obj = {name: "bob", scores: [10, 20]}
+echo (json_stringify $obj)
+# → {"name":"bob","scores":[10,20]}
+```
+
+Aller-retour :
+
+```sh
+json = '{"x":42}'
+echo (json_stringify (json_parse $json))   # → {"x":42}
+```
+
+## Nombres aléatoires
+
+### `random`
+
+Retourne un flottant aléatoire dans [0, 1) :
+
+```sh
+r = (random)
+echo $r   # → 0.7324... (différent à chaque appel)
+```
+
+### `random_int`
+
+Retourne un entier aléatoire dans [min, max] (bornes incluses) :
+
+```sh
+dice = (random_int 1 6)
+echo $dice   # → un entier entre 1 et 6
+```
+
+## Itération clé-valeur sur une map
+
+La boucle `for` avec deux variables itère sur les clés et valeurs d'une map :
+
+```sh
+user = {name: "alice", age: 30, role: "dev"}
+for key, val in $user {
+    echo "$key = $val"
+}
+# → name = alice
+# → age = 30
+# → role = dev
+```
+
+Sur un tableau, la première variable reçoit l'index (entier) :
+
+```sh
+for i, item in ["a", "b", "c"] {
+    echo "$i: $item"
+}
+# → 0: a
+# → 1: b
+# → 2: c
+```
+
+## Opérateur `not in`
+
+Complément de `in`, teste la non-appartenance :
+
+```sh
+arr = [1, 2, 3]
+if (5 not in $arr) { echo "absent" }   # → absent
+
+if ("xyz" not in "hello") { echo "pas trouvé" }   # → pas trouvé
+```

@@ -245,6 +245,12 @@ impl Interpreter {
                         return String::new();
                     }
                 };
+                let is_map = matches!(collection, Value::Map(_));
+                let map_entries: Vec<(String, Value)> = if let Value::Map(entries) = &collection {
+                    entries.clone()
+                } else {
+                    Vec::new()
+                };
                 let items: Vec<Value> = match collection {
                     Value::Stream(v) => v,
                     Value::Str(s) => s.chars().map(|c| Value::Str(c.to_string())).collect(),
@@ -256,9 +262,16 @@ impl Interpreter {
                 };
                 for (idx, item) in items.into_iter().enumerate() {
                     if let Some(iv) = index_var {
-                        self.variables.insert(iv.clone(), Value::Int(idx as i64));
+                        if is_map {
+                            self.variables.insert(var.clone(), map_entries[idx].1.clone());
+                            self.variables.insert(iv.clone(), item);
+                        } else {
+                            self.variables.insert(iv.clone(), Value::Int(idx as i64));
+                            self.variables.insert(var.clone(), item);
+                        }
+                    } else {
+                        self.variables.insert(var.clone(), item);
                     }
-                    self.variables.insert(var.clone(), item);
                     self.exec_block(body, fs, cwd, disk_path, password);
                     if self.continue_flag {
                         self.continue_flag = false;
@@ -1948,7 +1961,253 @@ impl Interpreter {
                     Err(e) => Err(format!("regex_captures: pattern invalide: {}", e)),
                 })
             }
+            // --- JSON ---
+            "json_parse" if ns.is_none() => {
+                let s = match args.into_iter().next() {
+                    Some(Value::Str(s)) => s,
+                    _ => return Some(Err("json_parse: chaîne attendue".into())),
+                };
+                Some(Self::json_parse_value(&s))
+            }
+            "json_stringify" if ns.is_none() => {
+                let val = args.into_iter().next().unwrap_or(Value::Null);
+                Some(Ok(Value::Str(Self::json_stringify_value(&val))))
+            }
+            // --- random ---
+            "random" if ns.is_none() => {
+                let mut buf = [0u8; 8];
+                getrandom::getrandom(&mut buf).unwrap();
+                let bits = u64::from_le_bytes(buf) >> 11;
+                let f = (bits as f64) / ((1u64 << 53) as f64);
+                Some(Ok(Value::Float(f)))
+            }
+            "random_int" if ns.is_none() => {
+                let mut it = args.into_iter();
+                let min = match it.next() {
+                    Some(Value::Int(n)) => n,
+                    _ => return Some(Err("random_int: min entier attendu".into())),
+                };
+                let max = match it.next() {
+                    Some(Value::Int(n)) => n,
+                    _ => return Some(Err("random_int: max entier attendu".into())),
+                };
+                if min > max {
+                    return Some(Err("random_int: min > max".into()));
+                }
+                let range = (max - min + 1) as u64;
+                let mut buf = [0u8; 8];
+                getrandom::getrandom(&mut buf).unwrap();
+                let r = u64::from_le_bytes(buf) % range;
+                Some(Ok(Value::Int(min + r as i64)))
+            }
             _ => None,
+        }
+    }
+
+    // --- JSON parser ---
+
+    fn json_parse_value(input: &str) -> Result<Value, String> {
+        let trimmed = input.trim();
+        if trimmed.is_empty() {
+            return Err("json_parse: entrée vide".into());
+        }
+        let (val, rest) = Self::json_parse_inner(trimmed)?;
+        if !rest.trim().is_empty() {
+            return Err(format!("json_parse: caractères inattendus après la valeur: {}", &rest[..rest.len().min(20)]));
+        }
+        Ok(val)
+    }
+
+    fn json_parse_inner(s: &str) -> Result<(Value, &str), String> {
+        let s = s.trim_start();
+        if s.is_empty() {
+            return Err("json_parse: fin inattendue".into());
+        }
+        match s.as_bytes()[0] {
+            b'"' => Self::json_parse_string(s),
+            b'{' => Self::json_parse_object(s),
+            b'[' => Self::json_parse_array(s),
+            b't' if s.starts_with("true") => Ok((Value::Bool(true), &s[4..])),
+            b'f' if s.starts_with("false") => Ok((Value::Bool(false), &s[5..])),
+            b'n' if s.starts_with("null") => Ok((Value::Null, &s[4..])),
+            _ => Self::json_parse_number(s),
+        }
+    }
+
+    fn json_parse_string(s: &str) -> Result<(Value, &str), String> {
+        let inner = &s[1..]; // skip opening "
+        let mut result = String::new();
+        let mut idx = 0;
+        let bytes = inner.as_bytes();
+        while idx < bytes.len() {
+            match bytes[idx] {
+                b'"' => return Ok((Value::Str(result), &inner[idx + 1..])),
+                b'\\' => {
+                    idx += 1;
+                    if idx >= bytes.len() {
+                        return Err("json_parse: échappement incomplet".into());
+                    }
+                    match bytes[idx] {
+                        b'n' => result.push('\n'),
+                        b't' => result.push('\t'),
+                        b'r' => result.push('\r'),
+                        b'"' => result.push('"'),
+                        b'\\' => result.push('\\'),
+                        b'/' => result.push('/'),
+                        c => { result.push('\\'); result.push(c as char); }
+                    }
+                    idx += 1;
+                }
+                _ => {
+                    let ch = inner[idx..].chars().next().unwrap();
+                    result.push(ch);
+                    idx += ch.len_utf8();
+                }
+            }
+        }
+        Err("json_parse: chaîne non terminée".into())
+    }
+
+    fn json_parse_object(s: &str) -> Result<(Value, &str), String> {
+        let mut s = s[1..].trim_start(); // skip {
+        let mut entries = Vec::new();
+        if s.starts_with('}') {
+            return Ok((Value::Map(entries), &s[1..]));
+        }
+        loop {
+            let s_trimmed = s.trim_start();
+            if !s_trimmed.starts_with('"') {
+                return Err("json_parse: clé de chaîne attendue dans l'objet".into());
+            }
+            let (key_val, rest) = Self::json_parse_string(s_trimmed)?;
+            let key = match key_val { Value::Str(k) => k, _ => unreachable!() };
+            let rest = rest.trim_start();
+            if !rest.starts_with(':') {
+                return Err("json_parse: ':' attendu après la clé".into());
+            }
+            let (val, rest) = Self::json_parse_inner(&rest[1..])?;
+            entries.push((key, val));
+            let rest = rest.trim_start();
+            if rest.starts_with('}') {
+                return Ok((Value::Map(entries), &rest[1..]));
+            }
+            if rest.starts_with(',') {
+                s = &rest[1..];
+            } else {
+                return Err("json_parse: ',' ou '}}' attendu dans l'objet".into());
+            }
+        }
+    }
+
+    fn json_parse_array(s: &str) -> Result<(Value, &str), String> {
+        let mut s = s[1..].trim_start(); // skip [
+        let mut items = Vec::new();
+        if s.starts_with(']') {
+            return Ok((Value::Stream(items), &s[1..]));
+        }
+        loop {
+            let (val, rest) = Self::json_parse_inner(s)?;
+            items.push(val);
+            let rest = rest.trim_start();
+            if rest.starts_with(']') {
+                return Ok((Value::Stream(items), &rest[1..]));
+            }
+            if rest.starts_with(',') {
+                s = rest[1..].trim_start();
+            } else {
+                return Err("json_parse: ',' ou ']' attendu dans le tableau".into());
+            }
+        }
+    }
+
+    fn json_parse_number(s: &str) -> Result<(Value, &str), String> {
+        let mut end = 0;
+        let mut is_float = false;
+        let bytes = s.as_bytes();
+        if end < bytes.len() && bytes[end] == b'-' {
+            end += 1;
+        }
+        while end < bytes.len() && bytes[end].is_ascii_digit() {
+            end += 1;
+        }
+        if end < bytes.len() && bytes[end] == b'.' {
+            is_float = true;
+            end += 1;
+            while end < bytes.len() && bytes[end].is_ascii_digit() {
+                end += 1;
+            }
+        }
+        if end < bytes.len() && (bytes[end] == b'e' || bytes[end] == b'E') {
+            is_float = true;
+            end += 1;
+            if end < bytes.len() && (bytes[end] == b'+' || bytes[end] == b'-') {
+                end += 1;
+            }
+            while end < bytes.len() && bytes[end].is_ascii_digit() {
+                end += 1;
+            }
+        }
+        if end == 0 || (end == 1 && bytes[0] == b'-') {
+            return Err(format!("json_parse: valeur inattendue: {}", &s[..s.len().min(20)]));
+        }
+        let num_str = &s[..end];
+        if is_float {
+            match num_str.parse::<f64>() {
+                Ok(f) => Ok((Value::Float(f), &s[end..])),
+                Err(e) => Err(format!("json_parse: nombre invalide: {}", e)),
+            }
+        } else {
+            match num_str.parse::<i64>() {
+                Ok(n) => Ok((Value::Int(n), &s[end..])),
+                Err(_) => match num_str.parse::<f64>() {
+                    Ok(f) => Ok((Value::Float(f), &s[end..])),
+                    Err(e) => Err(format!("json_parse: nombre invalide: {}", e)),
+                },
+            }
+        }
+    }
+
+    // --- JSON stringify ---
+
+    fn json_stringify_value(val: &Value) -> String {
+        match val {
+            Value::Null => "null".into(),
+            Value::Bool(b) => if *b { "true" } else { "false" }.into(),
+            Value::Int(n) => n.to_string(),
+            Value::Float(f) => {
+                if f.fract() == 0.0 && f.abs() < 1e15 {
+                    format!("{:.1}", f)
+                } else {
+                    f.to_string()
+                }
+            }
+            Value::Str(s) => {
+                let mut out = String::with_capacity(s.len() + 2);
+                out.push('"');
+                for c in s.chars() {
+                    match c {
+                        '"' => out.push_str("\\\""),
+                        '\\' => out.push_str("\\\\"),
+                        '\n' => out.push_str("\\n"),
+                        '\t' => out.push_str("\\t"),
+                        '\r' => out.push_str("\\r"),
+                        c => out.push(c),
+                    }
+                }
+                out.push('"');
+                out
+            }
+            Value::Stream(items) => {
+                let parts: Vec<String> = items.iter().map(Self::json_stringify_value).collect();
+                format!("[{}]", parts.join(","))
+            }
+            Value::Map(entries) => {
+                let parts: Vec<String> = entries.iter().map(|(k, v)| {
+                    format!("{}:{}", Self::json_stringify_value(&Value::Str(k.clone())), Self::json_stringify_value(v))
+                }).collect();
+                format!("{{{}}}", parts.join(","))
+            }
+            Value::Fn { .. } => "null".into(),
         }
     }
 
@@ -3875,5 +4134,105 @@ for a in $args {
     fn test_interp_expr_nested_map() {
         let (_, out) = run_with_output(r#"user = {name: "bob"} ; echo "hello ${upper $user.name}""#);
         assert_eq!(out.trim(), "hello BOB");
+    }
+
+    // --- json_parse ---
+
+    #[test]
+    fn test_json_parse_object() {
+        let (_, out) = run_with_output(r#"json = '{"name":"alice","age":30}' ; obj = (json_parse $json) ; echo ($obj.name) ; echo ($obj.age)"#);
+        assert_eq!(out.trim(), "alice\n30");
+    }
+
+    #[test]
+    fn test_json_parse_array() {
+        let (_, out) = run_with_output(r#"arr = (json_parse "[1,2,3]") ; echo (len $arr)"#);
+        assert_eq!(out.trim(), "3");
+    }
+
+    #[test]
+    fn test_json_parse_nested() {
+        let (_, out) = run_with_output(r#"json = '{"items":[10,20]}' ; data = (json_parse $json) ; echo ($data.items[1])"#);
+        assert_eq!(out.trim(), "20");
+    }
+
+    #[test]
+    fn test_json_parse_null_bool() {
+        let (_, out) = run_with_output(r#"val = (json_parse 'null') ; echo ($val is null)"#);
+        assert_eq!(out.trim(), "true");
+    }
+
+    #[test]
+    fn test_json_parse_bool() {
+        let (_, out) = run_with_output(r#"val = (json_parse "true") ; echo $val"#);
+        assert_eq!(out.trim(), "true");
+    }
+
+    #[test]
+    fn test_json_parse_float() {
+        let (_, out) = run_with_output(r#"val = (json_parse "3.14") ; echo $val"#);
+        assert_eq!(out.trim(), "3.14");
+    }
+
+    // --- json_stringify ---
+
+    #[test]
+    fn test_json_stringify_map() {
+        let (_, out) = run_with_output(r#"obj = {name: "alice", age: 30} ; echo (json_stringify $obj)"#);
+        assert_eq!(out.trim(), r#"{"name":"alice","age":30}"#);
+    }
+
+    #[test]
+    fn test_json_stringify_array() {
+        let (_, out) = run_with_output(r#"arr = [1, "two", true, null] ; echo (json_stringify $arr)"#);
+        assert_eq!(out.trim(), r#"[1,"two",true,null]"#);
+    }
+
+    #[test]
+    fn test_json_roundtrip() {
+        let (_, out) = run_with_output(r#"original = "{\"x\":42,\"y\":[1,2]}" ; parsed = (json_parse $original) ; echo (json_stringify $parsed)"#);
+        assert_eq!(out.trim(), r#"{"x":42,"y":[1,2]}"#);
+    }
+
+    // --- random ---
+
+    #[test]
+    fn test_random_range() {
+        let (_, out) = run_with_output(r#"r = (random) ; echo ($r >= 0.0) ; echo ($r < 1.0)"#);
+        assert_eq!(out.trim(), "true\ntrue");
+    }
+
+    #[test]
+    fn test_random_int_range() {
+        let (_, out) = run_with_output(r#"r = (random_int 1 10) ; echo ($r >= 1) ; echo ($r <= 10)"#);
+        assert_eq!(out.trim(), "true\ntrue");
+    }
+
+    // --- for key, val in map ---
+
+    #[test]
+    fn test_for_key_val_map() {
+        let (_, out) = run_with_output(r#"m = {a: 1, b: 2} ; for k, v in $m { echo "$k=$v" }"#);
+        assert_eq!(out.trim(), "a=1\nb=2");
+    }
+
+    // --- not in ---
+
+    #[test]
+    fn test_not_in_array() {
+        let (_, out) = run_with_output(r#"arr = [1, 2, 3] ; echo (5 not in $arr)"#);
+        assert_eq!(out.trim(), "true");
+    }
+
+    #[test]
+    fn test_not_in_array_false() {
+        let (_, out) = run_with_output(r#"arr = [1, 2, 3] ; echo (2 not in $arr)"#);
+        assert_eq!(out.trim(), "false");
+    }
+
+    #[test]
+    fn test_not_in_string() {
+        let (_, out) = run_with_output(r#"echo ("xyz" not in "hello")"#);
+        assert_eq!(out.trim(), "true");
     }
 }
