@@ -1121,7 +1121,9 @@ if_expr      = 'if' '(' expr ')' '{' expr '}' 'else' '{' expr '}'
 ternaire     = expr '?' expr ':' expr
 null_coal    = expr '??' expr
 is_check     = expr 'is' TYPE_NAME
+in_check     = expr 'in' expr
 sort_by      = 'sort_by' '(' expr ')'
+interp_str   = '"' (texte | '$' IDENT ('.' IDENT)* | '${' expr '}')* '"'
 commentaire  = '#' .*
 if           = 'if' condition bloc ('else' (if | bloc))?
 condition    = expr                        # sans parenthèses obligatoires
@@ -1380,3 +1382,65 @@ echo ($caps[1])   # → 2024
 echo ($caps[2])   # → 01
 echo ($caps[3])   # → 15
 ```
+
+## Opérateur `in`
+
+Teste l'appartenance d'un élément à une collection :
+
+```sh
+# dans un tableau
+arr = [1, 2, 3]
+if (2 in $arr) { echo "trouvé" }      # → trouvé
+
+# dans une map (teste les clés)
+user = {name: "alice", age: 30}
+if ("name" in $user) { echo "oui" }   # → oui
+
+# dans une chaîne (sous-chaîne)
+if ("world" in "hello world") { echo "contient" }   # → contient
+```
+
+## Interpolation avancée `${expr}`
+
+En plus de `$var` et `$var.field`, les chaînes entre guillemets doubles supportent `${expr}` pour évaluer une expression arbitraire :
+
+```sh
+a = 5
+b = 3
+echo "somme: ${$a + $b}"          # → somme: 8
+echo "double: ${$a * 2}"          # → double: 10
+
+name = "alice"
+echo "upper: ${upper $name}"      # → upper: ALICE
+
+user = {name: "bob"}
+echo "hello ${upper $user.name}"  # → hello BOB
+```
+
+Les deux syntaxes se combinent librement : `"val=$x, calc=${$x + 1}"`.
+
+## Lecture d'entrée (`read`)
+
+La fonction `read` lit une ligne depuis l'entrée standard :
+
+```sh
+name = (read "Votre nom: ")
+echo "Bonjour $name"
+
+# sans prompt
+line = (read)
+
+# retourne null en fin de fichier (EOF)
+input = (read "? ")
+if ($input is null) { echo "fin" }
+```
+
+## Mode interactif
+
+Le shell utilise `rustyline` pour un mode interactif confortable :
+
+- **Historique** : flèches haut/bas pour naviguer, persisté dans `~/.pocshell/history.txt`
+- **Édition de ligne** : curseur, Ctrl+A/E (début/fin), Ctrl+W (supprimer mot), Ctrl+U (supprimer ligne)
+- **Ctrl+C** : annule la saisie en cours (sans quitter)
+- **Ctrl+D** : quitte le shell
+- **Blocs multilignes** : les accolades ouvertes affichent `...` jusqu'à fermeture

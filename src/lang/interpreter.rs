@@ -496,9 +496,11 @@ impl Interpreter {
         let output = data.to_text();
 
         if let Some(redirect) = &pipeline.redirect {
-            let target = self.resolve_redirect_target(&redirect.target);
+            let redirect_target = redirect.target.clone();
+            let append = redirect.append;
+            let target = self.resolve_redirect_target(&redirect_target, fs, cwd, disk_path, password);
             let path = normalize(cwd, &target);
-            if redirect.append {
+            if append {
                 let mut existing = match fs.find(&path) {
                     Some(ino) => String::from_utf8_lossy(&fs.read_file_data(ino)).to_string(),
                     None => String::new(),
@@ -742,9 +744,9 @@ impl Interpreter {
         None
     }
 
-    fn resolve_redirect_target(&self, target: &str) -> String {
+    fn resolve_redirect_target(&mut self, target: &str, fs: &mut Filesystem, cwd: &mut String, disk_path: &str, password: &str) -> String {
         if target.contains('$') {
-            self.interpolate(target)
+            self.interpolate(target, fs, cwd, disk_path, password)
         } else {
             target.to_string()
         }
@@ -1079,7 +1081,7 @@ impl Interpreter {
         match arg {
             Arg::Word(w) => w.clone(),
             Arg::Str(s) => s.clone(),
-            Arg::InterpStr(s) => self.interpolate(s),
+            Arg::InterpStr(s) => self.interpolate(s, fs, cwd, disk_path, password),
             Arg::Var(name) => self.get_var(name).to_string(),
             Arg::Expr(expr) => match self.eval_expr(expr, fs, cwd, disk_path, password) {
                 Ok(val) => val.to_string(),
@@ -1239,7 +1241,7 @@ impl Interpreter {
             Expr::Int(n) => Ok(Value::Int(*n)),
             Expr::Float(f) => Ok(Value::Float(*f)),
             Expr::Str(s) => Ok(Value::Str(s.clone())),
-            Expr::InterpStr(s) => Ok(Value::Str(self.interpolate(s))),
+            Expr::InterpStr(s) => Ok(Value::Str(self.interpolate(s, fs, cwd, disk_path, password))),
             Expr::Bool(b) => Ok(Value::Bool(*b)),
             Expr::Var(name) => Ok(self.get_var(name)),
             Expr::BinOp { left, op, right } => {
@@ -1456,6 +1458,28 @@ impl Interpreter {
                 let val = self.eval_expr(expr, fs, cwd, disk_path, password)?;
                 Ok(Value::Bool(val.type_tag() == type_name.as_str()))
             }
+            Expr::InCheck { elem, collection } => {
+                let needle = self.eval_expr(elem, fs, cwd, disk_path, password)?;
+                let haystack = self.eval_expr(collection, fs, cwd, disk_path, password)?;
+                Ok(Value::Bool(match haystack {
+                    Value::Stream(ref v) => v.iter().any(|item| *item == needle),
+                    Value::Map(ref entries) => {
+                        if let Value::Str(ref key) = needle {
+                            entries.iter().any(|(k, _)| k == key)
+                        } else {
+                            false
+                        }
+                    }
+                    Value::Str(ref s) => {
+                        if let Value::Str(ref sub) = needle {
+                            s.contains(sub.as_str())
+                        } else {
+                            false
+                        }
+                    }
+                    _ => false,
+                }))
+            }
         }
     }
 
@@ -1529,6 +1553,19 @@ impl Interpreter {
             "typeof" if ns.is_none() => {
                 let val = args.into_iter().next().unwrap_or(Value::Null);
                 Some(Ok(Value::Str(val.type_tag().to_string())))
+            }
+            "read" if ns.is_none() => {
+                let prompt = args.into_iter().next().map(|v| v.to_string()).unwrap_or_default();
+                if !prompt.is_empty() {
+                    eprint!("{}", prompt);
+                    let _ = std::io::Write::flush(&mut std::io::stderr());
+                }
+                let mut line = String::new();
+                match std::io::BufRead::read_line(&mut std::io::stdin().lock(), &mut line) {
+                    Ok(0) => Some(Ok(Value::Null)),
+                    Ok(_) => Some(Ok(Value::Str(line.trim_end_matches('\n').trim_end_matches('\r').to_string()))),
+                    Err(e) => Some(Err(format!("read: {}", e))),
+                }
             }
             "to_int" if ns.is_none() => {
                 let val = args.into_iter().next().unwrap_or(Value::Str(String::new()));
@@ -1924,44 +1961,63 @@ impl Interpreter {
             .unwrap_or(Value::Str(String::new()))
     }
 
-    fn interpolate(&self, s: &str) -> String {
+    fn interpolate(&mut self, s: &str, fs: &mut Filesystem, cwd: &mut String, disk_path: &str, password: &str) -> String {
         let mut result = String::new();
         let chars: Vec<char> = s.chars().collect();
         let mut i = 0;
         while i < chars.len() {
             if chars[i] == '$' {
                 i += 1;
-                let start = i;
-                while i < chars.len() && (chars[i].is_alphanumeric() || chars[i] == '_') {
+                if i < chars.len() && chars[i] == '{' {
                     i += 1;
-                }
-                let name: String = chars[start..i].iter().collect();
-                if !name.is_empty() {
-                    let mut val = self.get_var(&name);
-                    while i < chars.len() && chars[i] == '.' {
-                        let dot_pos = i;
-                        i += 1;
-                        let field_start = i;
-                        while i < chars.len() && (chars[i].is_alphanumeric() || chars[i] == '_') {
-                            i += 1;
+                    let start = i;
+                    let mut depth = 1;
+                    while i < chars.len() && depth > 0 {
+                        match chars[i] {
+                            '{' => depth += 1,
+                            '}' => depth -= 1,
+                            _ => {}
                         }
-                        if i == field_start {
-                            i = dot_pos;
-                            break;
-                        }
-                        let field: String = chars[field_start..i].iter().collect();
-                        val = match val {
-                            Value::Map(ref entries) => entries
-                                .iter()
-                                .find(|(k, _)| k == &field)
-                                .map(|(_, v)| v.clone())
-                                .unwrap_or(Value::Str(String::new())),
-                            _ => Value::Str(String::new()),
-                        };
+                        if depth > 0 { i += 1; }
                     }
-                    result.push_str(&val.to_string());
+                    let expr_str: String = chars[start..i].iter().collect();
+                    if i < chars.len() { i += 1; }
+                    if let Ok(val) = self.eval_interpolation_expr(&expr_str, fs, cwd, disk_path, password) {
+                        result.push_str(&val.to_string());
+                    }
                 } else {
-                    result.push('$');
+                    let start = i;
+                    while i < chars.len() && (chars[i].is_alphanumeric() || chars[i] == '_') {
+                        i += 1;
+                    }
+                    let name: String = chars[start..i].iter().collect();
+                    if !name.is_empty() {
+                        let mut val = self.get_var(&name);
+                        while i < chars.len() && chars[i] == '.' {
+                            let dot_pos = i;
+                            i += 1;
+                            let field_start = i;
+                            while i < chars.len() && (chars[i].is_alphanumeric() || chars[i] == '_') {
+                                i += 1;
+                            }
+                            if i == field_start {
+                                i = dot_pos;
+                                break;
+                            }
+                            let field: String = chars[field_start..i].iter().collect();
+                            val = match val {
+                                Value::Map(ref entries) => entries
+                                    .iter()
+                                    .find(|(k, _)| k == &field)
+                                    .map(|(_, v)| v.clone())
+                                    .unwrap_or(Value::Str(String::new())),
+                                _ => Value::Str(String::new()),
+                            };
+                        }
+                        result.push_str(&val.to_string());
+                    } else {
+                        result.push('$');
+                    }
                 }
             } else {
                 result.push(chars[i]);
@@ -1969,6 +2025,15 @@ impl Interpreter {
             }
         }
         result
+    }
+
+    fn eval_interpolation_expr(&mut self, expr_str: &str, fs: &mut Filesystem, cwd: &mut String, disk_path: &str, password: &str) -> Result<Value, String> {
+        use crate::lang::lexer::Lexer;
+        use crate::lang::parser::Parser;
+        let tokens = Lexer::new(&format!("({})", expr_str)).tokenize()?;
+        let mut parser = Parser::new(tokens);
+        let expr = parser.parse_expr_public()?;
+        self.eval_expr(&expr, fs, cwd, disk_path, password)
     }
 }
 
@@ -3746,5 +3811,69 @@ for a in $args {
     fn test_regex_captures() {
         let (_, out) = run_with_output(r#"caps = (regex_captures "2024-01-15" "(\d{4})-(\d{2})-(\d{2})") ; echo ($caps[1]) ; echo ($caps[2]) ; echo ($caps[3])"#);
         assert_eq!(out.trim(), "2024\n01\n15");
+    }
+
+    // --- opérateur in ---
+
+    #[test]
+    fn test_in_array() {
+        let (_, out) = run_with_output(r#"arr = [1, 2, 3] ; echo (2 in $arr)"#);
+        assert_eq!(out.trim(), "true");
+    }
+
+    #[test]
+    fn test_in_array_false() {
+        let (_, out) = run_with_output(r#"arr = [1, 2, 3] ; echo (5 in $arr)"#);
+        assert_eq!(out.trim(), "false");
+    }
+
+    #[test]
+    fn test_in_map() {
+        let (_, out) = run_with_output(r#"m = {name: "alice", age: 30} ; echo ("name" in $m)"#);
+        assert_eq!(out.trim(), "true");
+    }
+
+    #[test]
+    fn test_in_map_false() {
+        let (_, out) = run_with_output(r#"m = {name: "alice"} ; echo ("email" in $m)"#);
+        assert_eq!(out.trim(), "false");
+    }
+
+    #[test]
+    fn test_in_string() {
+        let (_, out) = run_with_output(r#"echo ("world" in "hello world")"#);
+        assert_eq!(out.trim(), "true");
+    }
+
+    #[test]
+    fn test_in_string_false() {
+        let (_, out) = run_with_output(r#"echo ("xyz" in "hello")"#);
+        assert_eq!(out.trim(), "false");
+    }
+
+    // --- interpolation avancée ${expr} ---
+
+    #[test]
+    fn test_interp_expr_basic() {
+        let (_, out) = run_with_output(r#"a = 5 ; b = 3 ; echo "result: ${$a + $b}""#);
+        assert_eq!(out.trim(), "result: 8");
+    }
+
+    #[test]
+    fn test_interp_expr_call() {
+        let (_, out) = run_with_output(r#"name = "alice" ; echo "upper: ${upper $name}""#);
+        assert_eq!(out.trim(), "upper: ALICE");
+    }
+
+    #[test]
+    fn test_interp_expr_mixed() {
+        let (_, out) = run_with_output(r#"x = 10 ; echo "val=$x double=${$x * 2}""#);
+        assert_eq!(out.trim(), "val=10 double=20");
+    }
+
+    #[test]
+    fn test_interp_expr_nested_map() {
+        let (_, out) = run_with_output(r#"user = {name: "bob"} ; echo "hello ${upper $user.name}""#);
+        assert_eq!(out.trim(), "hello BOB");
     }
 }

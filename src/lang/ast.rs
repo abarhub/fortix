@@ -172,6 +172,10 @@ pub enum Expr {
         expr: Box<Expr>,
         type_name: String,
     },
+    InCheck {
+        elem: Box<Expr>,
+        collection: Box<Expr>,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]

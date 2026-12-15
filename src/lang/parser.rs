@@ -776,6 +776,10 @@ impl Parser {
 
     // --- expressions (recursive descent with precedence) ---
 
+    pub fn parse_expr_public(&mut self) -> Result<Expr, String> {
+        self.parse_expr()
+    }
+
     fn parse_expr(&mut self) -> Result<Expr, String> {
         let left = self.parse_or()?;
         if *self.peek() == Token::DotDot {
@@ -847,6 +851,14 @@ impl Parser {
             return Ok(Expr::IsCheck {
                 expr: Box::new(left),
                 type_name,
+            });
+        }
+        if *self.peek() == Token::In {
+            self.advance();
+            let collection = self.parse_additive()?;
+            return Ok(Expr::InCheck {
+                elem: Box::new(left),
+                collection: Box::new(collection),
             });
         }
         let op = match self.peek() {
