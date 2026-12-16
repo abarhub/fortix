@@ -63,6 +63,11 @@ impl Parser {
             Token::Fn => self.parse_fn_def(),
             Token::Native => self.parse_native_def(),
             Token::Return => self.parse_return(),
+            Token::Throw => {
+                self.advance();
+                let expr = self.parse_value()?;
+                Ok(Stmt::Throw(expr))
+            }
             Token::Break => { self.advance(); Ok(Stmt::Break) }
             Token::Continue => { self.advance(); Ok(Stmt::Continue) }
             Token::Source => {
@@ -144,7 +149,7 @@ impl Parser {
         let mut i = 1;
         loop {
             match &self.tokens.get(self.pos + i) {
-                Some(Token::Word(_)) | Some(Token::Ident(_)) | Some(Token::Comma) => i += 1,
+                Some(Token::Word(_)) | Some(Token::Ident(_)) | Some(Token::Comma) | Some(Token::DotDotDot) => i += 1,
                 Some(Token::RBracket) => return matches!(self.tokens.get(self.pos + i + 1), Some(Token::Assign)),
                 _ => return false,
             }
@@ -165,17 +170,28 @@ impl Parser {
     fn parse_destruct_array(&mut self) -> Result<Stmt, String> {
         self.advance(); // [
         let mut names = Vec::new();
+        let mut rest = None;
         while *self.peek() != Token::RBracket {
+            if *self.peek() == Token::DotDotDot {
+                self.advance();
+                match self.advance() {
+                    Token::Word(n) | Token::Ident(n) => rest = Some(n),
+                    t => return Err(format!("nom de variable attendu après '...', obtenu {:?}", t)),
+                }
+                break;
+            }
             match self.advance() {
                 Token::Word(n) | Token::Ident(n) => names.push(n),
                 Token::Comma => continue,
                 t => return Err(format!("nom de variable attendu dans destructuring, obtenu {:?}", t)),
             }
         }
+        // skip trailing comma if any
+        while *self.peek() == Token::Comma { self.advance(); }
         self.expect(&Token::RBracket)?;
         self.expect(&Token::Assign)?;
         let value = self.parse_expr()?;
-        Ok(Stmt::DestructArray { names, value })
+        Ok(Stmt::DestructArray { names, rest, value })
     }
 
     fn parse_destruct_map(&mut self) -> Result<Stmt, String> {
@@ -438,7 +454,7 @@ impl Parser {
         let try_block = self.parse_block()?;
         self.expect(&Token::Catch)?;
         let catch_var = match self.advance() {
-            Token::Var(v) => v,
+            Token::Var(v) | Token::Ident(v) | Token::Word(v) => v,
             t => return Err(format!("variable attendue après 'catch', obtenu {:?}", t)),
         };
         let catch_block = self.parse_block()?;

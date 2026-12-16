@@ -55,6 +55,7 @@ pub enum Token {
     Is,
     Null,
     SortBy,
+    Throw,
 
     // Delimiters
     Question,

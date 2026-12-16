@@ -21,6 +21,7 @@ pub enum Stmt {
     },
     DestructArray {
         names: Vec<String>,
+        rest: Option<String>,
         value: Expr,
     },
     DestructMap {
@@ -43,6 +44,7 @@ pub enum Stmt {
     },
     Break,
     Continue,
+    Throw(Expr),
     Source(Expr),
     TryCatch {
         try_block: Block,

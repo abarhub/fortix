@@ -1123,6 +1123,8 @@ null_coal    = expr '??' expr
 is_check     = expr 'is' TYPE_NAME
 in_check     = expr 'in' expr | expr 'not' 'in' expr
 sort_by      = 'sort_by' '(' expr ')'
+throw        = 'throw' expr
+destruct_arr = '[' IDENT (',' IDENT)* (',' '...' IDENT)? ']' '=' expr
 interp_str   = '"' (texte | '$' IDENT ('.' IDENT)* | '${' expr '}')* '"'
 commentaire  = '#' .*
 if           = 'if' condition bloc ('else' (if | bloc))?
@@ -1530,3 +1532,66 @@ if (5 not in $arr) { echo "absent" }   # → absent
 
 if ("xyz" not in "hello") { echo "pas trouvé" }   # → pas trouvé
 ```
+
+## `sleep`
+
+Attend le nombre de millisecondes donné :
+
+```sh
+sleep 1000       # attend 1 seconde
+sleep 500        # attend 500 ms
+```
+
+## `throw`
+
+Lève une erreur explicite, récupérable avec `try/catch` :
+
+```sh
+fn diviser a b {
+    if ($b == 0) { throw "division par zéro" }
+    return ($a / $b)
+}
+
+try {
+    result = (diviser 10 0)
+} catch e {
+    echo "Erreur: $e"   # → Erreur: division par zéro
+}
+```
+
+`throw` accepte toute expression :
+
+```sh
+throw ("erreur: valeur " + (to_str $x) + " invalide")
+```
+
+## Destructuring étendu (`...rest`)
+
+Le destructuring de tableaux supporte `...` pour capturer le reste :
+
+```sh
+[premier, ...reste] = [1, 2, 3, 4, 5]
+echo $premier     # → 1
+echo $reste        # → [2, 3, 4, 5]
+
+[a, b, ...tail] = [10, 20, 30, 40]
+echo $a            # → 10
+echo $b            # → 20
+echo $tail         # → [30, 40]
+
+# Si pas assez d'éléments, rest est un tableau vide
+[x, y, ...z] = [1, 2]
+echo (len $z)      # → 0
+```
+
+## `help`
+
+Affiche l'aide intégrée des fonctions :
+
+```sh
+help                # → liste toutes les catégories
+help "echo"         # → aide détaillée de echo
+help "json_parse"   # → aide de json_parse
+```
+
+En mode interactif, `echo (help)` affiche toutes les fonctions disponibles.
