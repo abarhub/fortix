@@ -1,4 +1,6 @@
 native fs:entries(path)
+native fs:exists(path)
+native fs:read(path)
 
 fn ls(a = "" b = "" c = "") {
     path = "."

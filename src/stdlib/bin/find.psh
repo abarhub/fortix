@@ -1,0 +1,18 @@
+path = "/"
+pattern = ".*"
+for a in $args {
+    if (starts_with $a "-name") {
+        # skip, next arg is the pattern
+    } else if ($pattern == ".*" and (contains $a "*")) {
+        pattern = (replace $a "*" ".*")
+    } else {
+        path = $a
+    }
+}
+items = (fs:entries $path)
+for item in $items {
+    name = $item["name"]
+    if (regex_match $name $pattern) {
+        echo $name
+    }
+}

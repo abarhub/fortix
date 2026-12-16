@@ -1,0 +1,9 @@
+pattern = ($args[0])
+file = ($args[1])
+content = (fs:read $file)
+lines = (split $content "\n")
+for line in $lines {
+    if (regex_match $line $pattern) {
+        echo $line
+    }
+}

@@ -1,0 +1,12 @@
+path = "."
+if ((len $args) > 0) { path = ($args[0]) }
+items = (fs:entries $path)
+for item in $items {
+    name = $item["name"]
+    kind = $item["type"]
+    if ($kind == "d") {
+        echo "$name/"
+    } else {
+        echo $name
+    }
+}

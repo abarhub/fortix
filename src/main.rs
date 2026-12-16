@@ -32,6 +32,8 @@ fn main() {
         }
     };
 
+    fs.populate_bin();
+
     let mut cwd = String::from("/");
     let mut interp = Interpreter::new();
 

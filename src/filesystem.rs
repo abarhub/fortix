@@ -352,6 +352,17 @@ impl Filesystem {
         fs
     }
 
+    pub fn populate_bin(&mut self) {
+        const SCRIPTS: &[(&str, &str)] = &[
+            ("/bin/grep.psh", include_str!("stdlib/bin/grep.psh")),
+            ("/bin/tree.psh", include_str!("stdlib/bin/tree.psh")),
+            ("/bin/find.psh", include_str!("stdlib/bin/find.psh")),
+        ];
+        for (path, content) in SCRIPTS {
+            self.write_file(path, content.as_bytes());
+        }
+    }
+
     pub fn load(path: &str, password: &str) -> Result<Filesystem, String> {
         let file_data = match std::fs::read(path) {
             Ok(d) => d,
@@ -379,6 +390,7 @@ impl Filesystem {
     }
 
     pub fn save(&self, path: &str, password: &str) {
+        if path.is_empty() { return; }
         let key = derive_key(&self.salt, password);
         let cipher = ChaCha20Poly1305::new(Key::from_slice(&key));
 

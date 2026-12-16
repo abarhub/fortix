@@ -1021,6 +1021,65 @@ impl Interpreter {
                 }
                 String::new()
             }
+            "mkdir" => {
+                if let Some(dir) = args.first() {
+                    let mut path = normalize(cwd, dir);
+                    if !path.ends_with('/') { path.push('/'); }
+                    let marker = format!("{}/.dir", path);
+                    fs.write_file(&marker, b"");
+                    fs.save(disk_path, password);
+                } else {
+                    eprintln!("mkdir: argument manquant");
+                }
+                String::new()
+            }
+            "touch" => {
+                if let Some(target) = args.first() {
+                    let path = normalize(cwd, target);
+                    if fs.find(&path).is_none() {
+                        fs.write_file(&path, b"");
+                        fs.save(disk_path, password);
+                    }
+                } else {
+                    eprintln!("touch: argument manquant");
+                }
+                String::new()
+            }
+            "cp" => {
+                if args.len() < 2 {
+                    eprintln!("cp: usage: cp <src> <dst>");
+                } else {
+                    let src = normalize(cwd, &args[0]);
+                    let dst = normalize(cwd, &args[1]);
+                    match fs.find(&src) {
+                        Some(ino) => {
+                            let data = fs.read_file_data(ino);
+                            fs.write_file(&dst, &data);
+                            fs.save(disk_path, password);
+                        }
+                        None => eprintln!("cp: {}: fichier introuvable", src),
+                    }
+                }
+                String::new()
+            }
+            "mv" => {
+                if args.len() < 2 {
+                    eprintln!("mv: usage: mv <src> <dst>");
+                } else {
+                    let src = normalize(cwd, &args[0]);
+                    let dst = normalize(cwd, &args[1]);
+                    match fs.find(&src) {
+                        Some(ino) => {
+                            let data = fs.read_file_data(ino);
+                            fs.write_file(&dst, &data);
+                            fs.rm(&src);
+                            fs.save(disk_path, password);
+                        }
+                        None => eprintln!("mv: {}: fichier introuvable", src),
+                    }
+                }
+                String::new()
+            }
             "exit" => {
                 self.should_exit = true;
                 String::new()
@@ -1564,6 +1623,26 @@ impl Interpreter {
                     ])
                 }).collect();
                 Some(Ok(Value::Stream(entries)))
+            }
+            "exists" => {
+                let path = match args.first() {
+                    Some(Value::Str(p)) => normalize(cwd, p),
+                    _ => return Some(Err("fs:exists: chemin attendu".into())),
+                };
+                Some(Ok(Value::Bool(fs.find(&path).is_some())))
+            }
+            "read" => {
+                let path = match args.first() {
+                    Some(Value::Str(p)) => normalize(cwd, p),
+                    _ => return Some(Err("fs:read: chemin attendu".into())),
+                };
+                match fs.find(&path) {
+                    Some(ino) => {
+                        let data = fs.read_file_data(ino);
+                        Some(Ok(Value::Str(String::from_utf8_lossy(&data).to_string())))
+                    }
+                    None => Some(Err(format!("fs:read: fichier introuvable: {}", path))),
+                }
             }
             _ => None,
         }
@@ -4418,5 +4497,99 @@ for a in $args {
     fn test_help_specific() {
         let (_, out) = run_with_output(r#"echo (help "echo")"#);
         assert_eq!(out.trim(), "echo <val>... — Affiche les valeurs séparées par des espaces.");
+    }
+
+    // --- commandes mkdir, touch, cp, mv ---
+
+    #[test]
+    fn test_mkdir() {
+        let (_, out) = run_with_fs(r#"mkdir "test" ; ls"#, |_fs| {});
+        assert!(out.contains("test"));
+    }
+
+    #[test]
+    fn test_touch() {
+        let (_, out) = run_with_fs(r#"touch "file.txt" ; ls"#, |_fs| {});
+        assert!(out.contains("file.txt"));
+    }
+
+    #[test]
+    fn test_cp() {
+        let (_, out) = run_with_fs(r#"cp "a.txt" "b.txt" ; cat "b.txt""#, |fs| {
+            fs.write_file("/a.txt", b"hello");
+        });
+        assert_eq!(out.trim(), "hello");
+    }
+
+    #[test]
+    fn test_mv() {
+        let (_, out) = run_with_fs(r#"mv "a.txt" "b.txt" ; cat "b.txt""#, |fs| {
+            fs.write_file("/a.txt", b"content");
+        });
+        assert_eq!(out.trim(), "content");
+    }
+
+    #[test]
+    fn test_mv_removes_src() {
+        let (_, out) = run_with_fs(r#"mv "a.txt" "b.txt" ; echo (fs:exists "a.txt")"#, |fs| {
+            fs.write_file("/a.txt", b"data");
+        });
+        assert_eq!(out.trim(), "false");
+    }
+
+    // --- fs:exists et fs:read ---
+
+    #[test]
+    fn test_fs_exists_true() {
+        let (_, out) = run_with_fs(r#"echo (fs:exists "test.txt")"#, |fs| {
+            fs.write_file("/test.txt", b"hi");
+        });
+        assert_eq!(out.trim(), "true");
+    }
+
+    #[test]
+    fn test_fs_exists_false() {
+        let (_, out) = run_with_fs(r#"echo (fs:exists "nope.txt")"#, |_fs| {});
+        assert_eq!(out.trim(), "false");
+    }
+
+    #[test]
+    fn test_fs_read() {
+        let (_, out) = run_with_fs(r#"echo (fs:read "data.txt")"#, |fs| {
+            fs.write_file("/data.txt", b"bonjour");
+        });
+        assert_eq!(out.trim(), "bonjour");
+    }
+
+    // --- scripts /bin/ ---
+
+    fn run_with_bin(input: &str, setup: impl FnOnce(&mut Filesystem)) -> (Interpreter, String) {
+        let mut interp = Interpreter::new();
+        let mut fs = Filesystem::create();
+        fs.populate_bin();
+        setup(&mut fs);
+        let mut cwd = String::from("/");
+        let tokens = Lexer::new(input).tokenize().unwrap();
+        let stmts = Parser::new(tokens).parse_program().unwrap();
+        let output = interp.exec_block_capture(&stmts, &mut fs, &mut cwd, "", "");
+        (interp, output)
+    }
+
+    #[test]
+    fn test_bin_grep() {
+        let (_, out) = run_with_bin(r#"grep "hello" "test.txt""#, |fs| {
+            fs.write_file("/test.txt", b"hello world\nfoo bar\nhello again");
+        });
+        assert_eq!(out.trim(), "hello world\nhello again");
+    }
+
+    #[test]
+    fn test_bin_tree() {
+        let (_, out) = run_with_bin(r#"tree"#, |fs| {
+            fs.write_file("/hello.txt", b"hi");
+            fs.write_file("/data.csv", b"a,b");
+        });
+        assert!(out.contains("hello.txt"));
+        assert!(out.contains("data.csv"));
     }
 }

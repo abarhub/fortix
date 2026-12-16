@@ -1595,3 +1595,40 @@ help "json_parse"   # → aide de json_parse
 ```
 
 En mode interactif, `echo (help)` affiche toutes les fonctions disponibles.
+
+## Commandes fichier
+
+Commandes intégrées pour manipuler le système de fichiers virtuel :
+
+| Commande | Description |
+|----------|-------------|
+| `cat <file>` | Affiche le contenu d'un fichier |
+| `ls` / `ls -l` | Liste les fichiers (avec détails si `-l`) |
+| `cd <dir>` | Change le répertoire courant |
+| `pwd` | Affiche le répertoire courant |
+| `mkdir <dir>` | Crée un répertoire |
+| `touch <file>` | Crée un fichier vide (si inexistant) |
+| `cp <src> <dst>` | Copie un fichier |
+| `mv <src> <dst>` | Déplace/renomme un fichier |
+| `rm <file>` | Supprime un fichier |
+
+Fonctions FS disponibles en expression :
+
+```sh
+exists = (fs:exists "config.txt")  # bool
+content = (fs:read "data.txt")     # chaîne
+items = (fs:entries "/")           # tableau de maps {name, size, modified, type}
+```
+
+## Scripts embarqués `/bin/`
+
+Le shell embarque des scripts utilitaires dans `/bin/` au démarrage. Ils sont automatiquement mis à jour :
+
+```sh
+grep "pattern" "fichier.txt"   # cherche par regex dans un fichier
+tree                           # liste les fichiers du répertoire courant
+tree "/data"                   # liste les fichiers d'un répertoire
+find "/"                       # liste tous les fichiers
+```
+
+Ces scripts sont écrits en pocshell et peuvent être inspectés avec `cat /bin/grep.psh`.
