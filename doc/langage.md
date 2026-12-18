@@ -552,7 +552,11 @@ Compte les éléments du flux.
 echo "hello world" | cat
 ```
 
-La sortie d'une commande est passée en entrée à la suivante.
+La sortie d'une commande est passée en entrée à la suivante. Dans les scripts, le texte reçu par pipe est accessible via la variable `$stdin` :
+
+```sh
+echo "hello" | echo $stdin     # hello
+```
 
 ### Pipeline + fonctions
 
@@ -1445,7 +1449,8 @@ Le shell utilise `rustyline` pour un mode interactif confortable :
 - **Édition de ligne** : curseur, Ctrl+A/E (début/fin), Ctrl+W (supprimer mot), Ctrl+U (supprimer ligne)
 - **Ctrl+C** : annule la saisie en cours (sans quitter)
 - **Ctrl+D** : quitte le shell
-- **Blocs multilignes** : les accolades ouvertes affichent `...` jusqu'à fermeture
+- **Blocs multilignes** : les accolades, parenthèses et crochets non fermés affichent `...` jusqu'à fermeture
+- **Continuation** : un `\` en fin de ligne continue la saisie sur la ligne suivante
 
 ## JSON
 

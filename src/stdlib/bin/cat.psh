@@ -1,5 +1,7 @@
 if ((len $args) == 0) {
-    echo ""
+    if ((typeof $stdin) == "str") {
+        echo $stdin
+    }
 } else {
     for file in $args {
         echo (fs:read $file)

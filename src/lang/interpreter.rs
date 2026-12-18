@@ -836,6 +836,16 @@ impl Interpreter {
         password: &str,
         input: Option<&str>,
     ) -> String {
+        let saved_stdin = if input.is_some() {
+            let saved = self.variables.get("stdin").cloned();
+            if let Some(text) = input {
+                self.variables.insert("stdin".to_string(), Value::Str(text.trim_end_matches('\n').to_string()));
+            }
+            Some(saved)
+        } else {
+            None
+        };
+
         let mut args: Vec<String> = Vec::new();
         for a in &cmd.args {
             if let Arg::Spread(name) = a {
@@ -1038,7 +1048,7 @@ impl Interpreter {
             }
         }
 
-        match cmd.name.as_str() {
+        let result = match cmd.name.as_str() {
             "echo" => {
                 let text = args.join(" ");
                 format!("{}\n", text)
@@ -1065,7 +1075,17 @@ impl Interpreter {
                     format!("{}: commande introuvable\n", other)
                 }
             }
+        };
+
+        if let Some(saved) = saved_stdin {
+            if let Some(sv) = saved {
+                self.variables.insert("stdin".to_string(), sv);
+            } else {
+                self.variables.remove("stdin");
+            }
         }
+
+        result
     }
 
     fn try_run_script(
@@ -1107,7 +1127,7 @@ impl Interpreter {
         let saved_args = self.variables.get("args").cloned();
         self.variables.insert("args".to_string(), args_val);
 
-        self.exec_block(&stmts, fs, cwd, disk_path, password);
+        let block_output = self.exec_block_capture(&stmts, fs, cwd, disk_path, password);
 
         let output = if self.functions.contains_key(name) {
             let (out, ret) = self.call_fn(name, args, fs, cwd, disk_path, password);
@@ -1119,7 +1139,7 @@ impl Interpreter {
                 String::new()
             }
         } else {
-            String::new()
+            block_output
         };
 
         match saved_args {
@@ -4787,5 +4807,25 @@ echo $a
         });
         assert!(out.contains("only"));
         assert_eq!(interp.variables.get("b"), Some(&Value::Null));
+    }
+
+    // --- pipe $stdin ---
+
+    #[test]
+    fn test_pipe_stdin_to_script() {
+        let (_, out) = run_with_bin(r#"echo "hello world" | cat"#, |_fs| {});
+        assert!(out.contains("hello world"));
+    }
+
+    #[test]
+    fn test_pipe_echo_to_echo() {
+        let (_, out) = run_with_output(r#"echo "hello" | echo $stdin"#);
+        assert_eq!(out.trim(), "hello");
+    }
+
+    #[test]
+    fn test_stdin_not_set_without_pipe() {
+        let (interp, _) = run_with_output(r#"echo "test""#);
+        assert_eq!(interp.variables.get("stdin"), None);
     }
 }

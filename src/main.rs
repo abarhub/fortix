@@ -76,8 +76,10 @@ fn run_interactive_rustyline(
     let mut buffer = String::new();
     let mut brace_depth: i32 = 0;
 
+    let mut continuation = false;
+
     loop {
-        let prompt = if brace_depth > 0 {
+        let prompt = if brace_depth > 0 || continuation {
             "... ".to_string()
         } else {
             format!("{}> ", cwd)
@@ -86,18 +88,27 @@ fn run_interactive_rustyline(
         match rl.readline(&prompt) {
             Ok(line) => {
                 let trimmed = line.trim();
-                if trimmed.is_empty() && brace_depth == 0 {
+                if trimmed.is_empty() && brace_depth == 0 && !continuation {
                     continue;
                 }
 
-                brace_depth += count_brace_depth(trimmed);
-
-                if buffer.is_empty() {
+                if continuation {
+                    buffer.push(' ');
+                    buffer.push_str(trimmed);
+                } else if buffer.is_empty() {
                     buffer = trimmed.to_string();
                 } else {
                     buffer.push('\n');
                     buffer.push_str(trimmed);
                 }
+
+                continuation = ends_with_backslash(&buffer);
+                if continuation {
+                    buffer.truncate(buffer.trim_end().len() - 1);
+                    continue;
+                }
+
+                brace_depth += count_open_depth(trimmed);
 
                 if brace_depth > 0 {
                     continue;
@@ -119,6 +130,7 @@ fn run_interactive_rustyline(
             Err(ReadlineError::Interrupted) => {
                 buffer.clear();
                 brace_depth = 0;
+                continuation = false;
             }
             Err(ReadlineError::Eof) => break,
             Err(_) => break,
@@ -136,6 +148,7 @@ fn run_interactive_fallback(
     let stdin = io::stdin();
     let mut buffer = String::new();
     let mut brace_depth: i32 = 0;
+    let mut continuation = false;
 
     print!("{}> ", cwd);
     io::stdout().flush().unwrap();
@@ -147,14 +160,25 @@ fn run_interactive_fallback(
         };
         let trimmed = line.trim();
 
-        brace_depth += count_brace_depth(trimmed);
-
-        if buffer.is_empty() {
+        if continuation {
+            buffer.push(' ');
+            buffer.push_str(trimmed);
+        } else if buffer.is_empty() {
             buffer = trimmed.to_string();
         } else {
             buffer.push('\n');
             buffer.push_str(trimmed);
         }
+
+        continuation = ends_with_backslash(&buffer);
+        if continuation {
+            buffer.truncate(buffer.trim_end().len() - 1);
+            print!("... ");
+            io::stdout().flush().unwrap();
+            continue;
+        }
+
+        brace_depth += count_open_depth(trimmed);
 
         if brace_depth > 0 {
             print!("... ");
@@ -179,7 +203,7 @@ fn run_interactive_fallback(
     }
 }
 
-fn count_brace_depth(line: &str) -> i32 {
+fn count_open_depth(line: &str) -> i32 {
     let mut depth = 0i32;
     let mut in_single = false;
     let mut in_double = false;
@@ -200,12 +224,59 @@ fn count_brace_depth(line: &str) -> i32 {
             in_double = !in_double;
         } else if !in_single && !in_double {
             match c {
-                '{' => depth += 1,
-                '}' => depth -= 1,
+                '{' | '(' | '[' => depth += 1,
+                '}' | ')' | ']' => depth -= 1,
                 '#' => break,
                 _ => {}
             }
         }
     }
     depth
+}
+
+fn ends_with_backslash(line: &str) -> bool {
+    let trimmed = line.trim_end();
+    trimmed.ends_with('\\') && !trimmed.ends_with("\\\\")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_depth_braces() {
+        assert_eq!(count_open_depth("if (true) {"), 1);
+        assert_eq!(count_open_depth("}"), -1);
+        assert_eq!(count_open_depth("{}"), 0);
+    }
+
+    #[test]
+    fn test_depth_parens() {
+        assert_eq!(count_open_depth("x = (1 +"), 1);
+        assert_eq!(count_open_depth(")"), -1);
+    }
+
+    #[test]
+    fn test_depth_brackets() {
+        assert_eq!(count_open_depth("[1, 2,"), 1);
+        assert_eq!(count_open_depth("]"), -1);
+    }
+
+    #[test]
+    fn test_depth_in_string() {
+        assert_eq!(count_open_depth(r#"echo "hello { world""#), 0);
+        assert_eq!(count_open_depth("echo 'test ('"), 0);
+    }
+
+    #[test]
+    fn test_depth_comment() {
+        assert_eq!(count_open_depth("x = 1 # { not counted"), 0);
+    }
+
+    #[test]
+    fn test_backslash_continuation() {
+        assert!(ends_with_backslash("echo hello \\"));
+        assert!(!ends_with_backslash("echo hello"));
+        assert!(!ends_with_backslash("echo hello\\\\"));
+    }
 }
