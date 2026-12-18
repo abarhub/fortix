@@ -337,6 +337,8 @@ impl Lexer {
             "null" => Token::Null,
             "sort_by" => Token::SortBy,
             "throw" => Token::Throw,
+            "with" => Token::With,
+            "as" => Token::As,
             "_" => Token::Underscore,
             _ => fallback(word.to_string()),
         }

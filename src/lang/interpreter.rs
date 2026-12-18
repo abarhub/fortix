@@ -69,6 +69,13 @@ struct FnDef {
     body: Block,
 }
 
+struct FileHandle {
+    content: String,
+    pos: usize,
+    mode: String,
+    path: String,
+}
+
 pub struct Interpreter {
     pub variables: HashMap<String, Value>,
     functions: HashMap<String, FnDef>,
@@ -81,6 +88,8 @@ pub struct Interpreter {
     captured_output: String,
     last_error: Option<String>,
     try_depth: u32,
+    file_handles: HashMap<i64, FileHandle>,
+    next_handle_id: i64,
 }
 
 const STDLIB_MATH: &str = include_str!("../stdlib/math.psh");
@@ -103,6 +112,8 @@ impl Interpreter {
             captured_output: String::new(),
             last_error: None,
             try_depth: 0,
+            file_handles: HashMap::new(),
+            next_handle_id: 1,
         };
         interp.load_stdlib();
         interp
@@ -388,6 +399,32 @@ impl Interpreter {
                     Err(e) => self.report_error(e),
                 }
                 String::new()
+            }
+            Stmt::With { var, expr, body } => {
+                match self.eval_expr(expr, fs, cwd, disk_path, password) {
+                    Ok(val) => {
+                        let handle_id = match &val {
+                            Value::Int(id) => Some(*id),
+                            _ => None,
+                        };
+                        self.variables.insert(var.clone(), val);
+                        let mut out = String::new();
+                        for s in body {
+                            out.push_str(&self.exec_stmt(s, fs, cwd, disk_path, password));
+                            if self.break_flag || self.continue_flag || self.returning || self.should_exit {
+                                break;
+                            }
+                        }
+                        if let Some(id) = handle_id {
+                            if self.file_handles.contains_key(&id) {
+                                let _ = self.call_file_builtin("close", vec![Value::Int(id)], fs, cwd, disk_path, password);
+                            }
+                        }
+                        self.variables.remove(var);
+                        out
+                    }
+                    Err(e) => { self.report_error(e); String::new() }
+                }
             }
             Stmt::TryCatch { try_block, catch_var, catch_block } => {
                 self.try_depth += 1;
@@ -763,7 +800,14 @@ impl Interpreter {
             });
         }
 
-        if let Some(result) = self.call_fs_builtin(&cmd.name, fn_args, fs, cwd) {
+        if let Some(result) = self.call_fs_builtin(&cmd.name, fn_args.clone(), fs, cwd) {
+            return Some(match result {
+                Ok(val) => val,
+                Err(e) => { eprintln!("erreur: {}", e); Value::Stream(vec![]) }
+            });
+        }
+
+        if let Some(result) = self.call_file_builtin(&cmd.name, fn_args, fs, cwd, disk_path, password) {
             return Some(match result {
                 Ok(val) => val,
                 Err(e) => { eprintln!("erreur: {}", e); Value::Stream(vec![]) }
@@ -955,6 +999,14 @@ impl Interpreter {
 
         if let Some(result) = self.call_fs_builtin(&cmd.name, arg_values.clone(), fs, cwd) {
             return match result {
+                Ok(val) => format!("{}\n", val),
+                Err(e) => { eprintln!("erreur: {}", e); String::new() }
+            };
+        }
+
+        if let Some(result) = self.call_file_builtin(&cmd.name, arg_values.clone(), fs, cwd, disk_path, password) {
+            return match result {
+                Ok(Value::Null) => String::new(),
                 Ok(val) => format!("{}\n", val),
                 Err(e) => { eprintln!("erreur: {}", e); String::new() }
             };
@@ -1425,6 +1477,9 @@ impl Interpreter {
                 if let Some(result) = self.call_fs_builtin(name, arg_values.clone(), fs, cwd) {
                     return result;
                 }
+                if let Some(result) = self.call_file_builtin(name, arg_values.clone(), fs, cwd, disk_path, password) {
+                    return result;
+                }
                 // namespaced functions (stdlib)
                 if self.functions.contains_key(name) {
                     let (output, ret) = self.call_fn(name, arg_values, fs, cwd, disk_path, password);
@@ -1642,6 +1697,149 @@ impl Interpreter {
                         Some(Ok(Value::Str(String::from_utf8_lossy(&data).to_string())))
                     }
                     None => Some(Err(format!("fs:read: fichier introuvable: {}", path))),
+                }
+            }
+            _ => None,
+        }
+    }
+
+    fn call_file_builtin(
+        &mut self,
+        name: &str,
+        args: Vec<Value>,
+        fs: &mut Filesystem,
+        cwd: &str,
+        disk_path: &str,
+        password: &str,
+    ) -> Option<Result<Value, String>> {
+        match name {
+            "open" => {
+                let mut it = args.into_iter();
+                let path = match it.next() {
+                    Some(Value::Str(p)) => normalize(cwd, &p),
+                    _ => return Some(Err("open: chemin attendu".into())),
+                };
+                let mode = match it.next() {
+                    Some(Value::Str(m)) => m,
+                    _ => "r".to_string(),
+                };
+                let content = match mode.as_str() {
+                    "r" => {
+                        match fs.find(&path) {
+                            Some(ino) => String::from_utf8_lossy(&fs.read_file_data(ino)).to_string(),
+                            None => return Some(Err(format!("open: fichier introuvable: {}", path))),
+                        }
+                    }
+                    "w" => String::new(),
+                    "a" => {
+                        match fs.find(&path) {
+                            Some(ino) => String::from_utf8_lossy(&fs.read_file_data(ino)).to_string(),
+                            None => String::new(),
+                        }
+                    }
+                    _ => return Some(Err(format!("open: mode invalide: {}", mode))),
+                };
+                let id = self.next_handle_id;
+                self.next_handle_id += 1;
+                let pos = if mode == "a" { content.len() } else { 0 };
+                self.file_handles.insert(id, FileHandle { content, pos, mode, path });
+                Some(Ok(Value::Int(id)))
+            }
+            "readline" => {
+                let handle_id = match args.first() {
+                    Some(Value::Int(id)) => *id,
+                    _ => return Some(Err("readline: handle attendu".into())),
+                };
+                let handle = match self.file_handles.get_mut(&handle_id) {
+                    Some(h) => h,
+                    None => return Some(Err("readline: handle invalide".into())),
+                };
+                if handle.pos >= handle.content.len() {
+                    return Some(Ok(Value::Null));
+                }
+                let rest = &handle.content[handle.pos..];
+                match rest.find('\n') {
+                    Some(idx) => {
+                        let line = rest[..idx].to_string();
+                        handle.pos += idx + 1;
+                        Some(Ok(Value::Str(line)))
+                    }
+                    None => {
+                        let line = rest.to_string();
+                        handle.pos = handle.content.len();
+                        Some(Ok(Value::Str(line)))
+                    }
+                }
+            }
+            "read_chunk" => {
+                let mut it = args.into_iter();
+                let handle_id = match it.next() {
+                    Some(Value::Int(id)) => id,
+                    _ => return Some(Err("read_chunk: handle attendu".into())),
+                };
+                let size = match it.next() {
+                    Some(Value::Int(n)) => n as usize,
+                    _ => return Some(Err("read_chunk: taille attendue".into())),
+                };
+                let handle = match self.file_handles.get_mut(&handle_id) {
+                    Some(h) => h,
+                    None => return Some(Err("read_chunk: handle invalide".into())),
+                };
+                if handle.pos >= handle.content.len() {
+                    return Some(Ok(Value::Null));
+                }
+                let end = (handle.pos + size).min(handle.content.len());
+                let chunk = handle.content[handle.pos..end].to_string();
+                handle.pos = end;
+                Some(Ok(Value::Str(chunk)))
+            }
+            "writeline" => {
+                let mut it = args.into_iter();
+                let handle_id = match it.next() {
+                    Some(Value::Int(id)) => id,
+                    _ => return Some(Err("writeline: handle attendu".into())),
+                };
+                let text = match it.next() {
+                    Some(Value::Str(s)) => s,
+                    Some(v) => v.to_string(),
+                    None => return Some(Err("writeline: texte attendu".into())),
+                };
+                let handle = match self.file_handles.get_mut(&handle_id) {
+                    Some(h) => h,
+                    None => return Some(Err("writeline: handle invalide".into())),
+                };
+                if handle.mode == "r" {
+                    return Some(Err("writeline: fichier ouvert en lecture seule".into()));
+                }
+                handle.content.push_str(&text);
+                handle.content.push('\n');
+                Some(Ok(Value::Null))
+            }
+            "close" => {
+                let handle_id = match args.first() {
+                    Some(Value::Int(id)) => *id,
+                    _ => return Some(Err("close: handle attendu".into())),
+                };
+                if let Some(handle) = self.file_handles.remove(&handle_id) {
+                    if handle.mode == "w" || handle.mode == "a" {
+                        fs.write_file(&handle.path, handle.content.as_bytes());
+                        fs.save(disk_path, password);
+                    }
+                }
+                Some(Ok(Value::Null))
+            }
+            "lines" => {
+                let path = match args.first() {
+                    Some(Value::Str(p)) => normalize(cwd, p),
+                    _ => return Some(Err("lines: chemin attendu".into())),
+                };
+                match fs.find(&path) {
+                    Some(ino) => {
+                        let data = String::from_utf8_lossy(&fs.read_file_data(ino)).to_string();
+                        let lines: Vec<Value> = data.lines().map(|l| Value::Str(l.to_string())).collect();
+                        Some(Ok(Value::Stream(lines)))
+                    }
+                    None => Some(Err(format!("lines: fichier introuvable: {}", path))),
                 }
             }
             _ => None,
@@ -2340,8 +2538,9 @@ impl Interpreter {
                 h.push_str("  JSON           : json_parse, json_stringify\n");
                 h.push_str("  Aléatoire      : random, random_int\n");
                 h.push_str("  Conversion     : to_int, to_float, to_str\n");
+                h.push_str("  Fichiers       : open, readline, read_chunk, writeline, close, lines\n");
                 h.push_str("  Pipes          : each, where, map, sort_by, count\n");
-                h.push_str("  Contrôle       : if/else, for, while, match, try/catch, throw\n");
+                h.push_str("  Contrôle       : if/else, for, while, match, try/catch, throw, with\n");
                 h.push_str("  Opérateurs     : in, not in, is, ??, ?., ? :\n");
                 h.push_str("\nTapez (help \"nom\") pour l'aide d'une fonction.");
                 h
@@ -2412,6 +2611,13 @@ impl Interpreter {
                     "in" => "expr in collection — Teste l'appartenance (tableau, map, chaîne).".into(),
                     "not in" => "expr not in collection — Teste la non-appartenance.".into(),
                     "is" => "expr is type — Teste le type (int, str, bool, null, ...).".into(),
+                    "open" => "open <path> [mode] — Ouvre un fichier (mode: \"r\", \"w\", \"a\"). Retourne un handle.".into(),
+                    "readline" => "readline <handle> — Lit la ligne suivante. Retourne null en fin de fichier.".into(),
+                    "read_chunk" => "read_chunk <handle> <n> — Lit n caractères. Retourne null en fin de fichier.".into(),
+                    "writeline" => "writeline <handle> <text> — Écrit une ligne dans le fichier.".into(),
+                    "close" => "close <handle> — Ferme le fichier (écrit sur disque en mode w/a).".into(),
+                    "lines" => "lines <path> — Retourne un tableau des lignes du fichier.".into(),
+                    "with" => "with (open ...) as f { ... } — Bloc avec fermeture automatique du fichier.".into(),
                     _ => format!("Pas d'aide pour '{}'.", name),
                 }
             }
@@ -4591,5 +4797,102 @@ for a in $args {
         });
         assert!(out.contains("hello.txt"));
         assert!(out.contains("data.csv"));
+    }
+
+    #[test]
+    fn test_lines() {
+        let (_, out) = run_with_bin(r#"for line in (lines "data.txt") { echo $line }"#, |fs| {
+            fs.write_file("/data.txt", b"alpha\nbeta\ngamma");
+        });
+        assert_eq!(out.trim(), "alpha\nbeta\ngamma");
+    }
+
+    #[test]
+    fn test_open_readline_close() {
+        let (_, out) = run_with_bin(r#"
+f = (open "data.txt")
+a = (readline $f)
+b = (readline $f)
+close $f
+echo $a
+echo $b
+"#, |fs| {
+            fs.write_file("/data.txt", b"first\nsecond\nthird");
+        });
+        assert_eq!(out.trim(), "first\nsecond");
+    }
+
+    #[test]
+    fn test_read_chunk() {
+        let (_, out) = run_with_bin(r#"
+f = (open "data.txt")
+chunk = (read_chunk $f 5)
+close $f
+echo $chunk
+"#, |fs| {
+            fs.write_file("/data.txt", b"hello world");
+        });
+        assert_eq!(out.trim(), "hello");
+    }
+
+    #[test]
+    fn test_open_write() {
+        let (interp, _) = run_with_bin(r#"
+f = (open "out.txt" "w")
+writeline $f "line1"
+writeline $f "line2"
+close $f
+result = (fs:read "out.txt")
+echo $result
+"#, |_fs| {});
+        let val = interp.variables.get("result");
+        assert!(val.is_some());
+        let s = val.unwrap().to_string();
+        assert!(s.contains("line1"));
+        assert!(s.contains("line2"));
+    }
+
+    #[test]
+    fn test_with_auto_close() {
+        let (_, out) = run_with_bin(r#"
+with (open "data.txt") as f {
+    a = (readline $f)
+    b = (readline $f)
+    echo $a
+    echo $b
+}
+"#, |fs| {
+            fs.write_file("/data.txt", b"hello\nworld\n!");
+        });
+        assert_eq!(out.trim(), "hello\nworld");
+    }
+
+    #[test]
+    fn test_with_write_auto_close() {
+        let (_, out) = run_with_bin(r#"
+with (open "out.txt" "w") as f {
+    writeline $f "auto1"
+    writeline $f "auto2"
+}
+content = (fs:read "out.txt")
+echo $content
+"#, |_fs| {});
+        assert!(out.contains("auto1"));
+        assert!(out.contains("auto2"));
+    }
+
+    #[test]
+    fn test_readline_eof_null() {
+        let (interp, out) = run_with_bin(r#"
+f = (open "tiny.txt")
+a = (readline $f)
+b = (readline $f)
+close $f
+echo $a
+"#, |fs| {
+            fs.write_file("/tiny.txt", b"only");
+        });
+        assert!(out.contains("only"));
+        assert_eq!(interp.variables.get("b"), Some(&Value::Null));
     }
 }

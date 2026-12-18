@@ -68,6 +68,7 @@ impl Parser {
                 let expr = self.parse_value()?;
                 Ok(Stmt::Throw(expr))
             }
+            Token::With => self.parse_with(),
             Token::Break => { self.advance(); Ok(Stmt::Break) }
             Token::Continue => { self.advance(); Ok(Stmt::Continue) }
             Token::Source => {
@@ -496,6 +497,21 @@ impl Parser {
         let cond = self.parse_condition()?;
         let body = self.parse_block()?;
         Ok(Stmt::While { cond, body })
+    }
+
+    fn parse_with(&mut self) -> Result<Stmt, String> {
+        self.advance(); // consume 'with'
+        let expr = self.parse_expr_public()?;
+        if *self.peek() != Token::As {
+            return Err("'as' attendu après l'expression dans 'with'".to_string());
+        }
+        self.advance(); // consume 'as'
+        let var = match self.advance() {
+            Token::Ident(v) | Token::Word(v) | Token::Var(v) => v,
+            t => return Err(format!("nom de variable attendu après 'as', obtenu {:?}", t)),
+        };
+        let body = self.parse_block()?;
+        Ok(Stmt::With { var, expr, body })
     }
 
     fn parse_params(&mut self) -> Result<Vec<(String, Option<Expr>)>, String> {

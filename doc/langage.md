@@ -1632,3 +1632,62 @@ find "/"                       # liste tous les fichiers
 ```
 
 Ces scripts sont écrits en pocshell et peuvent être inspectés avec `cat /bin/grep.psh`.
+
+## Lecture par lignes — `lines`
+
+Itère sur les lignes d'un fichier (auto-close) :
+
+```sh
+for line in (lines "data.txt") {
+    echo $line
+}
+```
+
+## Fichiers ouverts — `open` / `readline` / `read_chunk` / `writeline` / `close`
+
+Pour un contrôle fin, ouvrir un fichier explicitement :
+
+```sh
+f = (open "data.txt")          # mode "r" par défaut
+f = (open "out.txt" "w")       # écriture (crée/écrase)
+f = (open "log.txt" "a")       # ajout (append)
+```
+
+Lecture :
+
+```sh
+line = (readline $f)           # ligne suivante, null en fin de fichier
+chunk = (read_chunk $f 1024)   # N caractères, null en fin de fichier
+```
+
+Écriture :
+
+```sh
+writeline $f "contenu"         # écrit une ligne (ajoute \n)
+```
+
+Fermeture (écrit sur le disque en mode "w"/"a") :
+
+```sh
+close $f
+```
+
+## Bloc `with` — fermeture automatique
+
+Le bloc `with` ferme automatiquement le fichier à la fin du bloc :
+
+```sh
+with (open "data.txt") as f {
+    line = (readline $f)
+    echo $line
+}
+# f est fermé ici, même en cas de break/return
+
+with (open "out.txt" "w") as f {
+    writeline $f "hello"
+    writeline $f "world"
+}
+# le fichier est écrit et fermé
+```
+
+Le `with` est la méthode recommandée : pas de risque d'oublier `close`.

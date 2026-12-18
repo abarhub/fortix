@@ -55,6 +55,11 @@ pub enum Stmt {
         expr: Expr,
         arms: Vec<MatchArm>,
     },
+    With {
+        var: String,
+        expr: Expr,
+        body: Block,
+    },
 }
 
 #[derive(Debug, Clone)]
