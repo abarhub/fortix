@@ -273,17 +273,6 @@ impl Filesystem {
         }
     }
 
-    pub fn cat_str(&self, path: &str) -> String {
-        match self.find(path) {
-            Some(ino) => {
-                let data = self.read_file_data(ino);
-                let s = String::from_utf8_lossy(&data).to_string();
-                if s.ends_with('\n') { s } else { format!("{}\n", s) }
-            }
-            None => format!("cat: {}: fichier introuvable\n", path),
-        }
-    }
-
     pub fn list_entries(&self, cwd: &str) -> Vec<(String, Option<u64>, Option<u64>)> {
         let count = self.inode_count();
         let mut entries: Vec<(String, Option<u64>, Option<u64>)> = Vec::new();
@@ -354,7 +343,9 @@ impl Filesystem {
 
     pub fn populate_bin(&mut self) {
         const SCRIPTS: &[(&str, &str)] = &[
+            ("/bin/cat.psh", include_str!("stdlib/bin/cat.psh")),
             ("/bin/grep.psh", include_str!("stdlib/bin/grep.psh")),
+            ("/bin/help.psh", include_str!("stdlib/bin/help.psh")),
             ("/bin/tree.psh", include_str!("stdlib/bin/tree.psh")),
             ("/bin/find.psh", include_str!("stdlib/bin/find.psh")),
         ];

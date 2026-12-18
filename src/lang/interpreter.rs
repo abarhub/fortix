@@ -1043,14 +1043,6 @@ impl Interpreter {
                 let text = args.join(" ");
                 format!("{}\n", text)
             }
-            "cat" => {
-                if args.is_empty() {
-                    input.unwrap_or("").to_string()
-                } else {
-                    let path = normalize(cwd, &args[0]);
-                    fs.cat_str(&path)
-                }
-            }
             "cd" => {
                 if let Some(target) = args.first() {
                     let mut new_dir = normalize(cwd, target);
@@ -2264,11 +2256,6 @@ impl Interpreter {
                 std::thread::sleep(std::time::Duration::from_millis(ms));
                 Some(Ok(Value::Null))
             }
-            // --- help ---
-            "help" if ns.is_none() => {
-                let topic = args.into_iter().next().map(|v| v.to_string());
-                Some(Ok(Value::Str(Self::builtin_help(topic.as_deref()))))
-            }
             // --- JSON ---
             "json_parse" if ns.is_none() => {
                 let s = match args.into_iter().next() {
@@ -2519,110 +2506,7 @@ impl Interpreter {
         }
     }
 
-    // --- help ---
 
-    fn builtin_help(topic: Option<&str>) -> String {
-        match topic {
-            None => {
-                let mut h = String::from("Fonctions disponibles :\n\n");
-                h.push_str("  Général        : echo, typeof, len, range, read, sleep, help\n");
-                h.push_str("  Chaînes        : trim, upper, lower, split, join, replace, substr, contains,\n");
-                h.push_str("                   starts_with, ends_with, index_of, repeat, pad_left, pad_right,\n");
-                h.push_str("                   chars, trim_start, trim_end\n");
-                h.push_str("  Math           : min, max, floor, ceil, round, sqrt, abs, sort, reverse\n");
-                h.push_str("  Listes         : head, tail, first, last, sum, flatten, zip, wc, push, pop,\n");
-                h.push_str("                   remove, set, len, range\n");
-                h.push_str("  Map            : keys, values, has_key\n");
-                h.push_str("  Regex          : regex_match, regex_find, regex_find_all, regex_replace,\n");
-                h.push_str("                   regex_split, regex_captures\n");
-                h.push_str("  JSON           : json_parse, json_stringify\n");
-                h.push_str("  Aléatoire      : random, random_int\n");
-                h.push_str("  Conversion     : to_int, to_float, to_str\n");
-                h.push_str("  Fichiers       : open, readline, read_chunk, writeline, close, lines\n");
-                h.push_str("  Pipes          : each, where, map, sort_by, count\n");
-                h.push_str("  Contrôle       : if/else, for, while, match, try/catch, throw, with\n");
-                h.push_str("  Opérateurs     : in, not in, is, ??, ?., ? :\n");
-                h.push_str("\nTapez (help \"nom\") pour l'aide d'une fonction.");
-                h
-            }
-            Some(name) => {
-                match name {
-                    "echo" => "echo <val>... — Affiche les valeurs séparées par des espaces.".into(),
-                    "typeof" => "typeof <val> — Retourne le type : int, float, str, bool, stream, map, fn, null.".into(),
-                    "len" => "len <val> — Longueur d'une chaîne, d'un tableau ou d'une map.".into(),
-                    "range" => "range <min> <max> — Crée un tableau [min..max[.".into(),
-                    "read" => "read [prompt] — Lit une ligne depuis stdin. Retourne null en EOF.".into(),
-                    "sleep" => "sleep <ms> — Attend le nombre de millisecondes donné.".into(),
-                    "help" => "help [nom] — Affiche l'aide générale ou l'aide d'une fonction.".into(),
-                    "trim" => "trim <str> — Supprime les espaces en début et fin.".into(),
-                    "upper" => "upper <str> — Convertit en majuscules.".into(),
-                    "lower" => "lower <str> — Convertit en minuscules.".into(),
-                    "split" => "split <str> <sep> — Découpe une chaîne par le séparateur.".into(),
-                    "join" => "join <arr> <sep> — Joint les éléments avec le séparateur.".into(),
-                    "replace" => "replace <str> <old> <new> — Remplace les occurrences.".into(),
-                    "substr" => "substr <str> <start> [len] — Sous-chaîne depuis start.".into(),
-                    "contains" => "contains <str> <sub> — Teste si la chaîne contient sub.".into(),
-                    "starts_with" => "starts_with <str> <prefix> — Teste le début.".into(),
-                    "ends_with" => "ends_with <str> <suffix> — Teste la fin.".into(),
-                    "index_of" => "index_of <str> <sub> — Position de sub (-1 si absent).".into(),
-                    "repeat" => "repeat <str> <n> — Répète la chaîne n fois.".into(),
-                    "pad_left" => "pad_left <str> <n> <char> — Complète à gauche.".into(),
-                    "pad_right" => "pad_right <str> <n> <char> — Complète à droite.".into(),
-                    "chars" => "chars <str> — Tableau des caractères.".into(),
-                    "trim_start" => "trim_start <str> — Supprime les espaces en début.".into(),
-                    "trim_end" => "trim_end <str> — Supprime les espaces en fin.".into(),
-                    "min" => "min <a> <b> — Le plus petit des deux.".into(),
-                    "max" => "max <a> <b> — Le plus grand des deux.".into(),
-                    "floor" => "floor <n> — Arrondi vers le bas.".into(),
-                    "ceil" => "ceil <n> — Arrondi vers le haut.".into(),
-                    "round" => "round <n> — Arrondi au plus proche.".into(),
-                    "sqrt" => "sqrt <n> — Racine carrée.".into(),
-                    "abs" => "abs <n> — Valeur absolue.".into(),
-                    "sort" => "sort <arr> — Trie un tableau.".into(),
-                    "reverse" => "reverse <arr> — Inverse un tableau.".into(),
-                    "head" => "head <arr> <n> — Les n premiers éléments.".into(),
-                    "tail" => "tail <arr> <n> — Les n derniers éléments.".into(),
-                    "first" => "first <arr> — Le premier élément.".into(),
-                    "last" => "last <arr> — Le dernier élément.".into(),
-                    "sum" => "sum <arr> — Somme des éléments.".into(),
-                    "flatten" => "flatten <arr> — Aplatit un tableau imbriqué.".into(),
-                    "zip" => "zip <arr1> <arr2> — Fusionne deux tableaux en paires.".into(),
-                    "push" => "push <arr> <val> — Ajoute un élément à la fin.".into(),
-                    "pop" => "pop <arr> — Retire le dernier élément.".into(),
-                    "remove" => "remove <arr> <idx> — Retire l'élément à l'index.".into(),
-                    "set" => "set <arr> <idx> <val> — Remplace l'élément à l'index.".into(),
-                    "keys" => "keys <map> — Tableau des clés.".into(),
-                    "values" => "values <map> — Tableau des valeurs.".into(),
-                    "has_key" => "has_key <map> <key> — Teste si la clé existe.".into(),
-                    "regex_match" => "regex_match <str> <pattern> — Teste si le pattern correspond.".into(),
-                    "regex_find" => "regex_find <str> <pattern> — Première correspondance.".into(),
-                    "regex_find_all" => "regex_find_all <str> <pattern> — Toutes les correspondances.".into(),
-                    "regex_replace" => "regex_replace <str> <pattern> <repl> — Remplace par regex.".into(),
-                    "regex_split" => "regex_split <str> <pattern> — Découpe par regex.".into(),
-                    "regex_captures" => "regex_captures <str> <pattern> — Groupes de capture.".into(),
-                    "json_parse" => "json_parse <str> — Parse une chaîne JSON en valeur.".into(),
-                    "json_stringify" => "json_stringify <val> — Sérialise une valeur en JSON.".into(),
-                    "random" => "random — Flottant aléatoire dans [0, 1).".into(),
-                    "random_int" => "random_int <min> <max> — Entier aléatoire dans [min, max].".into(),
-                    "to_int" => "to_int <val> — Convertit en entier.".into(),
-                    "to_float" => "to_float <val> — Convertit en flottant.".into(),
-                    "to_str" => "to_str <val> — Convertit en chaîne.".into(),
-                    "throw" => "throw <msg> — Lève une erreur (récupérable avec try/catch).".into(),
-                    "in" => "expr in collection — Teste l'appartenance (tableau, map, chaîne).".into(),
-                    "not in" => "expr not in collection — Teste la non-appartenance.".into(),
-                    "is" => "expr is type — Teste le type (int, str, bool, null, ...).".into(),
-                    "open" => "open <path> [mode] — Ouvre un fichier (mode: \"r\", \"w\", \"a\"). Retourne un handle.".into(),
-                    "readline" => "readline <handle> — Lit la ligne suivante. Retourne null en fin de fichier.".into(),
-                    "read_chunk" => "read_chunk <handle> <n> — Lit n caractères. Retourne null en fin de fichier.".into(),
-                    "writeline" => "writeline <handle> <text> — Écrit une ligne dans le fichier.".into(),
-                    "close" => "close <handle> — Ferme le fichier (écrit sur disque en mode w/a).".into(),
-                    "lines" => "lines <path> — Retourne un tableau des lignes du fichier.".into(),
-                    "with" => "with (open ...) as f { ... } — Bloc avec fermeture automatique du fichier.".into(),
-                    _ => format!("Pas d'aide pour '{}'.", name),
-                }
-            }
-        }
-    }
 
     // --- helpers ---
 
@@ -4695,14 +4579,16 @@ for a in $args {
 
     #[test]
     fn test_help_general() {
-        let (_, out) = run_with_output(r#"h = (help) ; echo (contains $h "Fonctions")"#);
-        assert_eq!(out.trim(), "true");
+        let (_, out) = run_with_bin(r#"help"#, |_fs| {});
+        assert!(out.contains("General"));
+        assert!(out.contains("echo"));
     }
 
     #[test]
     fn test_help_specific() {
-        let (_, out) = run_with_output(r#"echo (help "echo")"#);
-        assert_eq!(out.trim(), "echo <val>... — Affiche les valeurs séparées par des espaces.");
+        let (_, out) = run_with_bin(r#"help "echo""#, |_fs| {});
+        assert!(out.contains("echo"));
+        assert!(out.contains("Affiche"));
     }
 
     // --- commandes mkdir, touch, cp, mv ---
@@ -4721,7 +4607,7 @@ for a in $args {
 
     #[test]
     fn test_cp() {
-        let (_, out) = run_with_fs(r#"cp "a.txt" "b.txt" ; cat "b.txt""#, |fs| {
+        let (_, out) = run_with_fs(r#"cp "a.txt" "b.txt" ; echo (fs:read "b.txt")"#, |fs| {
             fs.write_file("/a.txt", b"hello");
         });
         assert_eq!(out.trim(), "hello");
@@ -4729,7 +4615,7 @@ for a in $args {
 
     #[test]
     fn test_mv() {
-        let (_, out) = run_with_fs(r#"mv "a.txt" "b.txt" ; cat "b.txt""#, |fs| {
+        let (_, out) = run_with_fs(r#"mv "a.txt" "b.txt" ; echo (fs:read "b.txt")"#, |fs| {
             fs.write_file("/a.txt", b"content");
         });
         assert_eq!(out.trim(), "content");
@@ -4779,6 +4665,14 @@ for a in $args {
         let stmts = Parser::new(tokens).parse_program().unwrap();
         let output = interp.exec_block_capture(&stmts, &mut fs, &mut cwd, "", "");
         (interp, output)
+    }
+
+    #[test]
+    fn test_bin_cat() {
+        let (_, out) = run_with_bin(r#"cat "data.txt""#, |fs| {
+            fs.write_file("/data.txt", b"hello world");
+        });
+        assert!(out.contains("hello world"));
     }
 
     #[test]

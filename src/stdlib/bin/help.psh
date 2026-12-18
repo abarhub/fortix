@@ -1,0 +1,103 @@
+topic = ""
+if ((len $args) > 0) {
+    topic = ($args[0])
+}
+
+if ($topic == "") {
+    echo "Fonctions disponibles :"
+    echo ""
+    echo "  General        : echo, typeof, len, range, read, sleep, help"
+    echo "  Chaines        : trim, upper, lower, split, join, replace, substr, contains,"
+    echo "                   starts_with, ends_with, index_of, repeat, pad_left, pad_right,"
+    echo "                   chars, trim_start, trim_end"
+    echo "  Math           : min, max, floor, ceil, round, sqrt, abs, sort, reverse"
+    echo "  Listes         : head, tail, first, last, sum, flatten, zip, wc, push, pop,"
+    echo "                   remove, set, len, range"
+    echo "  Map            : keys, values, has_key"
+    echo "  Regex          : regex_match, regex_find, regex_find_all, regex_replace,"
+    echo "                   regex_split, regex_captures"
+    echo "  JSON           : json_parse, json_stringify"
+    echo "  Aleatoire      : random, random_int"
+    echo "  Conversion     : to_int, to_float, to_str"
+    echo "  Fichiers       : open, readline, read_chunk, writeline, close, lines"
+    echo "  Pipes          : each, where, map, sort_by, count"
+    echo "  Controle       : if/else, for, while, match, try/catch, throw, with"
+    echo "  Operateurs     : in, not in, is, ??, ?., ? :"
+    echo ""
+    echo "Tapez help \"nom\" pour l'aide d'une fonction."
+} else {
+    match $topic {
+        "echo" => { echo "echo <val>... -- Affiche les valeurs separees par des espaces." }
+        "typeof" => { echo "typeof <val> -- Retourne le type : int, float, str, bool, stream, map, fn, null." }
+        "len" => { echo "len <val> -- Longueur d'une chaine, d'un tableau ou d'une map." }
+        "range" => { echo "range <min> <max> -- Cree un tableau [min..max[." }
+        "read" => { echo "read [prompt] -- Lit une ligne depuis stdin. Retourne null en EOF." }
+        "sleep" => { echo "sleep <ms> -- Attend le nombre de millisecondes donne." }
+        "help" => { echo "help [nom] -- Affiche l'aide generale ou l'aide d'une fonction." }
+        "trim" => { echo "trim <str> -- Supprime les espaces en debut et fin." }
+        "upper" => { echo "upper <str> -- Convertit en majuscules." }
+        "lower" => { echo "lower <str> -- Convertit en minuscules." }
+        "split" => { echo "split <str> <sep> -- Decoupe une chaine par le separateur." }
+        "join" => { echo "join <arr> <sep> -- Joint les elements avec le separateur." }
+        "replace" => { echo "replace <str> <old> <new> -- Remplace les occurrences." }
+        "substr" => { echo "substr <str> <start> [len] -- Sous-chaine depuis start." }
+        "contains" => { echo "contains <str> <sub> -- Teste si la chaine contient sub." }
+        "starts_with" => { echo "starts_with <str> <prefix> -- Teste le debut." }
+        "ends_with" => { echo "ends_with <str> <suffix> -- Teste la fin." }
+        "index_of" => { echo "index_of <str> <sub> -- Position de sub (-1 si absent)." }
+        "repeat" => { echo "repeat <str> <n> -- Repete la chaine n fois." }
+        "pad_left" => { echo "pad_left <str> <n> <char> -- Complete a gauche." }
+        "pad_right" => { echo "pad_right <str> <n> <char> -- Complete a droite." }
+        "chars" => { echo "chars <str> -- Tableau des caracteres." }
+        "trim_start" => { echo "trim_start <str> -- Supprime les espaces en debut." }
+        "trim_end" => { echo "trim_end <str> -- Supprime les espaces en fin." }
+        "min" => { echo "min <a> <b> -- Le plus petit des deux." }
+        "max" => { echo "max <a> <b> -- Le plus grand des deux." }
+        "floor" => { echo "floor <n> -- Arrondi vers le bas." }
+        "ceil" => { echo "ceil <n> -- Arrondi vers le haut." }
+        "round" => { echo "round <n> -- Arrondi au plus proche." }
+        "sqrt" => { echo "sqrt <n> -- Racine carree." }
+        "abs" => { echo "abs <n> -- Valeur absolue." }
+        "sort" => { echo "sort <arr> -- Trie un tableau." }
+        "reverse" => { echo "reverse <arr> -- Inverse un tableau." }
+        "head" => { echo "head <arr> <n> -- Les n premiers elements." }
+        "tail" => { echo "tail <arr> <n> -- Les n derniers elements." }
+        "first" => { echo "first <arr> -- Le premier element." }
+        "last" => { echo "last <arr> -- Le dernier element." }
+        "sum" => { echo "sum <arr> -- Somme des elements." }
+        "flatten" => { echo "flatten <arr> -- Aplatit un tableau imbrique." }
+        "zip" => { echo "zip <arr1> <arr2> -- Fusionne deux tableaux en paires." }
+        "push" => { echo "push <arr> <val> -- Ajoute un element a la fin." }
+        "pop" => { echo "pop <arr> -- Retire le dernier element." }
+        "remove" => { echo "remove <arr> <idx> -- Retire l'element a l'index." }
+        "set" => { echo "set <arr> <idx> <val> -- Remplace l'element a l'index." }
+        "keys" => { echo "keys <map> -- Tableau des cles." }
+        "values" => { echo "values <map> -- Tableau des valeurs." }
+        "has_key" => { echo "has_key <map> <key> -- Teste si la cle existe." }
+        "regex_match" => { echo "regex_match <str> <pattern> -- Teste si le pattern correspond." }
+        "regex_find" => { echo "regex_find <str> <pattern> -- Premiere correspondance." }
+        "regex_find_all" => { echo "regex_find_all <str> <pattern> -- Toutes les correspondances." }
+        "regex_replace" => { echo "regex_replace <str> <pattern> <repl> -- Remplace par regex." }
+        "regex_split" => { echo "regex_split <str> <pattern> -- Decoupe par regex." }
+        "regex_captures" => { echo "regex_captures <str> <pattern> -- Groupes de capture." }
+        "json_parse" => { echo "json_parse <str> -- Parse une chaine JSON en valeur." }
+        "json_stringify" => { echo "json_stringify <val> -- Serialise une valeur en JSON." }
+        "random" => { echo "random -- Flottant aleatoire dans [0, 1)." }
+        "random_int" => { echo "random_int <min> <max> -- Entier aleatoire dans [min, max]." }
+        "to_int" => { echo "to_int <val> -- Convertit en entier." }
+        "to_float" => { echo "to_float <val> -- Convertit en flottant." }
+        "to_str" => { echo "to_str <val> -- Convertit en chaine." }
+        "throw" => { echo "throw <msg> -- Leve une erreur (recuperable avec try/catch)." }
+        "in" => { echo "expr in collection -- Teste l'appartenance (tableau, map, chaine)." }
+        "not in" => { echo "expr not in collection -- Teste la non-appartenance." }
+        "is" => { echo "expr is type -- Teste le type (int, str, bool, null, ...)." }
+        "open" => { echo "open <path> [mode] -- Ouvre un fichier (mode: r, w, a). Retourne un handle." }
+        "readline" => { echo "readline <handle> -- Lit la ligne suivante. Retourne null en fin de fichier." }
+        "read_chunk" => { echo "read_chunk <handle> <n> -- Lit n caracteres. Retourne null en fin de fichier." }
+        "writeline" => { echo "writeline <handle> <text> -- Ecrit une ligne dans le fichier." }
+        "close" => { echo "close <handle> -- Ferme le fichier (ecrit sur disque en mode w/a)." }
+        "lines" => { echo "lines <path> -- Retourne un tableau des lignes du fichier." }
+        "with" => { echo "with (open ...) as f { ... } -- Bloc avec fermeture automatique du fichier." }
+        _ => { echo "Pas d'aide pour '${topic}'." }
+    }
+}

@@ -1,0 +1,7 @@
+if ((len $args) == 0) {
+    echo ""
+} else {
+    for file in $args {
+        echo (fs:read $file)
+    }
+}
