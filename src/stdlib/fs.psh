@@ -1,6 +1,9 @@
 native fs:entries(path)
 native fs:exists(path)
 native fs:read(path)
+native fs:write(path content)
+native fs:rm(path)
+native fs:mkdir(path)
 
 fn ls(a = "" b = "" c = "") {
     path = "."

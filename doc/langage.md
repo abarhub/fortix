@@ -1618,6 +1618,9 @@ Fonctions FS disponibles en expression :
 exists = (fs:exists "config.txt")  # bool
 content = (fs:read "data.txt")     # chaîne
 items = (fs:entries "/")           # tableau de maps {name, size, modified, type}
+fs:write "out.txt" "contenu"       # écrit un fichier
+fs:rm "old.txt"                    # supprime un fichier (retourne bool)
+fs:mkdir "dossier"                 # crée un répertoire
 ```
 
 ## Scripts embarqués `/bin/`
@@ -1630,6 +1633,8 @@ tree                           # liste les fichiers du répertoire courant
 tree "/data"                   # liste les fichiers d'un répertoire
 find "/"                       # liste tous les fichiers
 ```
+
+Les commandes fichier (`rm`, `mkdir`, `touch`, `cp`, `mv`) sont aussi des scripts `/bin/` qui utilisent les primitives `fs:write`, `fs:rm` et `fs:mkdir`.
 
 Ces scripts sont écrits en pocshell et peuvent être inspectés avec `cat /bin/grep.psh`.
 

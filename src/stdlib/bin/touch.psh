@@ -1,0 +1,9 @@
+if ((len $args) == 0) {
+    echo "touch: argument manquant"
+} else {
+    for file in $args {
+        if (not (fs:exists $file)) {
+            fs:write $file ""
+        }
+    }
+}

@@ -344,10 +344,15 @@ impl Filesystem {
     pub fn populate_bin(&mut self) {
         const SCRIPTS: &[(&str, &str)] = &[
             ("/bin/cat.psh", include_str!("stdlib/bin/cat.psh")),
+            ("/bin/cp.psh", include_str!("stdlib/bin/cp.psh")),
+            ("/bin/find.psh", include_str!("stdlib/bin/find.psh")),
             ("/bin/grep.psh", include_str!("stdlib/bin/grep.psh")),
             ("/bin/help.psh", include_str!("stdlib/bin/help.psh")),
+            ("/bin/mkdir.psh", include_str!("stdlib/bin/mkdir.psh")),
+            ("/bin/mv.psh", include_str!("stdlib/bin/mv.psh")),
+            ("/bin/rm.psh", include_str!("stdlib/bin/rm.psh")),
+            ("/bin/touch.psh", include_str!("stdlib/bin/touch.psh")),
             ("/bin/tree.psh", include_str!("stdlib/bin/tree.psh")),
-            ("/bin/find.psh", include_str!("stdlib/bin/find.psh")),
         ];
         for (path, content) in SCRIPTS {
             self.write_file(path, content.as_bytes());

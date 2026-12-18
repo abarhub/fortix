@@ -1,0 +1,7 @@
+if ((len $args) == 0) {
+    echo "mkdir: argument manquant"
+} else {
+    for dir in $args {
+        fs:mkdir $dir
+    }
+}

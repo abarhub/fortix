@@ -1,0 +1,7 @@
+if ((len $args) == 0) {
+    echo "rm: argument manquant"
+} else {
+    for file in $args {
+        _r = (fs:rm $file)
+    }
+}

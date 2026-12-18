@@ -1,0 +1,12 @@
+if ((len $args) < 2) {
+    echo "mv: usage: mv <src> <dst>"
+} else {
+    src = ($args[0])
+    dst = ($args[1])
+    if (not (fs:exists $src)) {
+        echo "mv: ${src}: fichier introuvable"
+    } else {
+        fs:write $dst (fs:read $src)
+        _r = (fs:rm $src)
+    }
+}
