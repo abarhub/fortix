@@ -57,7 +57,7 @@ fn main() {
 
 fn dirs_history_path() -> Option<String> {
     if let Ok(home) = std::env::var("USERPROFILE").or_else(|_| std::env::var("HOME")) {
-        let dir = format!("{}/.pocshell", home);
+        let dir = format!("{}/.fortix", home);
         let _ = std::fs::create_dir_all(&dir);
         Some(format!("{}/history.txt", dir))
     } else {

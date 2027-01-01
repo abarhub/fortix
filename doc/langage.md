@@ -1,4 +1,4 @@
-# Langage de script pocshell
+# Langage de script fortix
 
 ## Types
 
@@ -1025,7 +1025,7 @@ Inverse un tableau ou une chaîne.
 
 ## Fonctions de listes (`list:`)
 
-Toutes scriptées en pocshell, utilisant les paramètres optionnels.
+Toutes scriptées en fortix, utilisant les paramètres optionnels.
 
 ### head / tail
 
@@ -1142,7 +1142,7 @@ NOM          = IDENT | IDENT ':' IDENT    # namespaced
 
 ## Bibliothèque standard (stdlib)
 
-Certaines fonctions sont implémentées en script pocshell et embarquées dans l'exécutable. Elles sont chargées automatiquement au démarrage et accessibles par leur nom court ou namespacé.
+Certaines fonctions sont implémentées en script fortix et embarquées dans l'exécutable. Elles sont chargées automatiquement au démarrage et accessibles par leur nom court ou namespacé.
 
 Fichiers sources :
 - `src/stdlib/math.psh` : `abs` + déclarations natives (min, max, floor, ceil, round, sqrt, sort, reverse)
@@ -1445,7 +1445,7 @@ if ($input is null) { echo "fin" }
 
 Le shell utilise `rustyline` pour un mode interactif confortable :
 
-- **Historique** : flèches haut/bas pour naviguer, persisté dans `~/.pocshell/history.txt`
+- **Historique** : flèches haut/bas pour naviguer, persisté dans `~/.fortix/history.txt`
 - **Édition de ligne** : curseur, Ctrl+A/E (début/fin), Ctrl+W (supprimer mot), Ctrl+U (supprimer ligne)
 - **Ctrl+C** : annule la saisie en cours (sans quitter)
 - **Ctrl+D** : quitte le shell
@@ -1456,7 +1456,7 @@ Le shell utilise `rustyline` pour un mode interactif confortable :
 
 ### `json_parse`
 
-Parse une chaîne JSON en valeur pocshell (map, tableau, int, float, bool, null) :
+Parse une chaîne JSON en valeur fortix (map, tableau, int, float, bool, null) :
 
 ```sh
 data = (json_parse '{"name":"alice","age":30,"tags":["dev","ops"]}')
@@ -1641,7 +1641,7 @@ find "/"                       # liste tous les fichiers
 
 Les commandes fichier (`rm`, `mkdir`, `touch`, `cp`, `mv`) sont aussi des scripts `/bin/` qui utilisent les primitives `fs:write`, `fs:rm` et `fs:mkdir`.
 
-Ces scripts sont écrits en pocshell et peuvent être inspectés avec `cat /bin/grep.psh`.
+Ces scripts sont écrits en fortix et peuvent être inspectés avec `cat /bin/grep.psh`.
 
 ## Lecture par lignes — `lines`
 

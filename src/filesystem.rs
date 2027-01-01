@@ -527,7 +527,7 @@ mod tests {
 
     #[test]
     fn test_save_and_load() {
-        let path = std::env::temp_dir().join("pocshell_test.fs");
+        let path = std::env::temp_dir().join("fortix_test.fs");
         let path_str = path.to_str().unwrap();
         let password = "testpass";
 
@@ -544,7 +544,7 @@ mod tests {
 
     #[test]
     fn test_load_wrong_password() {
-        let path = std::env::temp_dir().join("pocshell_test_bad.fs");
+        let path = std::env::temp_dir().join("fortix_test_bad.fs");
         let path_str = path.to_str().unwrap();
 
         let fs = Filesystem::create();

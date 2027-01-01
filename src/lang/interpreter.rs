@@ -2684,7 +2684,7 @@ mod tests {
 
     #[test]
     fn test_write_and_read_file() {
-        let path = std::env::temp_dir().join("pocshell_test_interp.fs");
+        let path = std::env::temp_dir().join("fortix_test_interp.fs");
         let path_str = path.to_str().unwrap();
         let mut interp = Interpreter::new();
         let mut fs = Filesystem::create();
@@ -2774,7 +2774,7 @@ mod tests {
 
     #[test]
     fn test_count_elements() {
-        let path = std::env::temp_dir().join("pocshell_test_count.fs");
+        let path = std::env::temp_dir().join("fortix_test_count.fs");
         let path_str = path.to_str().unwrap();
         let mut interp = Interpreter::new();
         let mut fs = Filesystem::create();
@@ -3626,7 +3626,7 @@ mod tests {
 
     #[test]
     fn test_redirect_arrow() {
-        let path = std::env::temp_dir().join("pocshell_test_arrow.fs");
+        let path = std::env::temp_dir().join("fortix_test_arrow.fs");
         let path_str = path.to_str().unwrap();
         let mut interp = Interpreter::new();
         let mut fs = Filesystem::create();
@@ -3642,7 +3642,7 @@ mod tests {
 
     #[test]
     fn test_redirect_darrow() {
-        let path = std::env::temp_dir().join("pocshell_test_darrow.fs");
+        let path = std::env::temp_dir().join("fortix_test_darrow.fs");
         let path_str = path.to_str().unwrap();
         let mut interp = Interpreter::new();
         let mut fs = Filesystem::create();
